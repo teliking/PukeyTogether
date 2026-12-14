@@ -3,6 +3,7 @@
 local M={enabled=false,active=1,waitingGlass=nil,firstPlayer=0,picked={false,false},pickCounts={0,0},pickOwners={}}
 local contexts=require("contexts")
 local bytecode=require("bytecode")
+local duel=require("duel")
 local log
 local aiPath="/Game/Bacchus/Gameplay/Character/Fam/Ability/GA_Fam_SelectGlass.GA_Fam_SelectGlass_C"
 local completePath="/Script/Bacchus.BCS_GlassPlacementHandler:IsSelectedByPlayerAndBartender"
@@ -93,34 +94,55 @@ function M.cardFits(cardId,seat,available)
     end
     return need[1]+need[2]>0 and need[1]+need[2]<=available
 end
+function M.nextPick()
+    local skip=require("seat_effects").skipped
+    return duel.nextPick((M.roundFirst or 0)+1,M.pickCounts,
+        {duel.required(M.hostDouble,skip[1]),duel.required(M.remoteDouble,skip[2])})
+end
 function M.selectionsComplete()
-    local skipped=require("seat_effects").skipped
-    return (skipped[1] or M.pickCounts[1]>=(M.hostDouble and 2 or 1)) and
-        (skipped[2] or M.pickCounts[2]>=(M.remoteDouble and 2 or 1))
+    return not M.nextPick()
 end
 function M.startRound(g)
     if M.resetTurn==g.CurrentTurn then return end
     M.resetTurn=g.CurrentTurn
+    M.duel=nil;M.roundFirst=nil;M.roundGlasses=nil;M.roundTurn=nil
     g.bIsReverseGlassSelect=false
     M.picked={false,false};M.pickCounts={0,0};M.pickOwners={}
     M.remoteDouble=false;M.hostDouble=false;M.remoteSkipAbility=nil
     require("seat_effects").reset()
     for _,glass in ipairs(contexts.array(g.GlassPlacementHandler.GlassesOnBoard)) do glass.bIsKnownToBartender=false end
 end
-local function hostDouble()
-    local path="/Game/Bacchus/Gameplay/MainGame/SkillItem/Skill/Ability/GA_SkillEffect_SelectGlassTwice.GA_SkillEffect_SelectGlassTwice_C"
-    local _,found,loaded=LoadAsset(path);assert(found and loaded,"原版双杯能力无法加载")
-    M.mappingHost=true
-    local ok,err=pcall(function()
-        StaticFindObject("/Script/Bacchus.Default__BCS_AbilitySystemFunctionLibrary"):GiveAbilityAndActivateOnceWithEventData(game().MainGameDirector.AbilitySystem,StaticFindObject(path),{},0,-1)
-    end)
-    M.mappingHost=false
-    assert(ok,err)
+local function enterHand(g,seat)
+    M.switch(seat)
+    if seat==2 and not M.overtime then
+        local ok,err=pcall(require("rules").applyGuestHand,g)
+        if not ok then log("Guest hand rule failed: "..tostring(err)) end
+    end
+end
+function M.played(id)
+    if M.enabled and M.duel and not M.duel.done then
+        duel.commit(M.duel,id)
+        log("Trick used by seat "..M.active.." card="..tostring(id))
+    end
 end
 function M.onAbility(object)
-    if not M.enabled or M.mappingHost then return end
+    if not M.enabled then return end
     local name=object:GetClass():GetFName():ToString()
-    if name=="GA_MainGameState_ShuffleDrinksOnBoard_C" then M.startRound(game()) end
+    -- A hand with no usable cards can auto-pass before the activation
+    -- callback returns. Install its owner during the preceding shuffle.
+    if name=="GA_MainGameState_ShuffleDrinksOnBoard_C" then
+        local g=game()
+        M.startRound(g)
+        if not M.duel or M.duel.turn~=g.CurrentTurn then
+            if M.overtime then
+                local s=contexts.session
+                s.original.CurrentSkillItems={}
+                s.seats[2].CurrentSkillItems={}
+            end
+            M.duel=duel.new(M.firstPlayer,g.CurrentTurn,M.history)
+            enterHand(g,M.duel.seat)
+        end
+    end
     if name=="GA_SkillEffect_SelectGlass_RemoveGlass_C" then require("seat_effects").noteBreak(M.active) end
     if name=="GA_SkillEffect_SkipSelectGlass_C" and M.active==2 then M.remoteSkipAbility=object end
     if name=="GA_MainGameState_SelectGlassPlayer_C" and require("seat_effects").skipped[2] and not require("seat_effects").skipped[1] then
@@ -133,16 +155,12 @@ function M.onAbility(object)
         log("Remote breakthrough skip tag remapped "..before.." -> "..asc:GetGameplayTagCount(tag))
     end
     local target=name=="GA_SkillEffect_SelectGlassTwice_C" and M.active or name=="GA_SkillEffect_SelectGlassTwice_Fam_C" and 3-M.active
-    if target==1 then M.hostDouble=true end
-    if target and (target==2 or M.active==2) then
-        -- Vanilla's Player-only director tag would otherwise give the host
-        -- the guest's second cup. Keep the native card effect and consume its
-        -- two picks through the human-operated bartender selector instead.
-        if target==2 then M.remoteDouble=true end
-        log("Native two-cup effect routed to player "..target)
+    if target then
+        if target==1 then M.hostDouble=true else M.remoteDouble=true end
+        -- Count both seats here, without the native consecutive Player-only tag.
+        local round=M.duel
         ExecuteInGameThreadWithDelay(1,function()
-            if object:IsValid() then object:K2_CancelAbility() end
-            if target==1 and M.enabled then hostDouble() end
+            if M.enabled and M.duel==round and object:IsValid() then object:K2_CancelAbility() end
         end)
     end
 end
@@ -214,7 +232,7 @@ local function enable(logger)
         M.statuses[seat]=StaticConstructObject(cls,s.original:GetOuter(),FName("PvpStatus_"..seat.."_"..os.time()),0xC0)
         copyStatus(M.statuses[seat],seat==1 and g.Player.DrinkerStatus or g.Bartender.DrinkerStatus)
     end
-    M.active=1;M.modelRoles={};M.remoteDouble=false;M.hostDouble=false;M.remoteSkipAbility=nil;M.pickCounts={0,0};M.pickOwners={};M.resetTurn=nil
+    M.active=1;M.modelRoles={};M.remoteDouble=false;M.hostDouble=false;M.remoteSkipAbility=nil;M.pickCounts={0,0};M.pickOwners={};M.resetTurn=nil;M.history={};M.duel=nil;M.roundFirst=nil;M.roundTurn=nil;M.roundGlasses=nil
     require("seat_effects").reset()
     g.bIsReverseGlassSelect=false;M.picked={false,false}
     M.refreshStatusViews(g)
@@ -226,7 +244,7 @@ local function enable(logger)
         if require("events").activation(object) or require("pvp_hud").activation(object) then return end
         if not M.enabled or object:GetFName():ToString():match("^Pvp") then return end
         M.waitingGlass=context:get()
-        if M.hasPicked(2) then
+        if M.nextPick()~=2 then
             local ability=M.waitingGlass;M.waitingGlass=nil
             ExecuteInGameThreadWithDelay(1,function() if ability:IsValid() then ability:K2_EndAbility() end end)
             return
@@ -256,25 +274,26 @@ local function enable(logger)
                     assert(M.remoteSkipAbility and M.remoteSkipAbility:IsValid(),"碎杯跳过能力未就绪")
                     M.remoteSkipAbility:K2_CancelAbility()
                 end)
-            end
-            if M.active==1 then
-                M.switch(2)
-                if name=="GA_MainGameState_SelectTrickCard_C" then
-                    local ok,err=pcall(require("rules").applyGuestHand,game())
-                    if not ok then log("Guest hand rule failed: "..tostring(err)) end
+                local g=game()
+                local nextSeat=duel.finish(M.duel)
+                if nextSeat then
+                    enterHand(g,nextSeat)
+                    current.NextStateAbilityClass=abilityClass("GA_MainGameState_SelectTrickCard")
+                else
+                    M.switch(1)
+                    M.roundGlasses=contexts.array(g.GlassPlacementHandler.GlassesOnBoard)
+                    M.roundTurn=g.CurrentTurn
+                    M.roundFirst=duel.first(M.firstPlayer,g.CurrentTurn,g.bIsReverseGlassSelect)
+                    g.bIsReverseGlassSelect=false
+                    local nextName=M.nextPick()==2 and "GA_MainGameState_SelectGlassBartender" or "GA_MainGameState_SelectGlassPlayer"
+                    current.NextStateAbilityClass=abilityClass(nextName)
                 end
+            elseif M.active==1 then
+                M.switch(2)
                 current.NextStateAbilityClass=abilityClass(name:gsub("_C$",""))
             else
                 M.switch(1)
-                local nextName="GA_MainGameState_SuggestChangeRules"
-                if name=="GA_MainGameState_SelectTrickCard_C" then
-                    M.roundGlasses=contexts.array(game().GlassPlacementHandler.GlassesOnBoard)
-                    M.roundTurn=game().CurrentTurn
-                    M.roundFirst=game().bIsReverseGlassSelect and 1-M.firstPlayer or M.firstPlayer
-                    game().bIsReverseGlassSelect=false
-                    nextName=M.roundFirst==1 and "GA_MainGameState_SelectGlassBartender" or "GA_MainGameState_SelectGlassPlayer"
-                end
-                current.NextStateAbilityClass=abilityClass(nextName)
+                current.NextStateAbilityClass=abilityClass("GA_MainGameState_SuggestChangeRules")
             end
         end
     end)}
@@ -284,7 +303,8 @@ local function enable(logger)
     if not initialized then M.enabled=false;bytecode.restoreAll();log("Native turn adapter failed: "..tostring(failure)) end
     end)
 end
-function M.enable(logger,firstPlayer)
+function M.enable(logger,firstPlayer,overtime)
+    M.overtime=overtime
     M.firstPlayer=firstPlayer or 0
     local ok,failure=pcall(enable,logger)
     if not ok then
@@ -310,7 +330,7 @@ function M.selectRemoteGlass(index)
     M.recordPick(glass,2,"GA_MainGameState_SelectGlassBartender_C")
     local count=M.pickCounts[2]
     log("Remote selected cup count="..count.." double="..tostring(M.remoteDouble))
-    if M.remoteDouble and count<2 then
+    if M.nextPick()==2 then
         local remaining=false
         for _,candidate in ipairs(glasses) do
             candidate.bSelectableByScript=not candidate.SelectedBy:IsValid()
@@ -318,7 +338,7 @@ function M.selectRemoteGlass(index)
         end
         if remaining then return end
     end
-    M.waitingGlass=nil;M.picked[2]=true;M.remoteDouble=false
+    M.waitingGlass=nil;M.picked[2]=true
     ExecuteInGameThreadWithDelay(600,function() if ability:IsValid() then ability:K2_EndAbility() end end)
 end
 function M.disable()

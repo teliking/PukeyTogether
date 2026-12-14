@@ -18,7 +18,7 @@ local function state()
         local raw=f:read("*a");f:close()
         local ok,value=pcall(json.decode,raw)
         if ok and type(value)=="table" then
-            if value.protocol~=8 or value.game_session~=gameSession or os.time()-(value.updated_at or 0)>=5 then
+            if value.protocol~=9 or value.game_session~=gameSession or os.time()-(value.updated_at or 0)>=5 then
                 lastState=nil
                 return
             end
@@ -72,6 +72,8 @@ function M.info(title)
     local text=string.format("你是 %d 号%s · %s   房间 %d / %d\n%s 对 %s\n酒量上限 %d    基础手牌上限 %d\n%s",
         data.member+1,data.owner and "房主" or "",role,#data.members,data.capacity,player(1),player(2),
         data.alcohol_limit,data.hand_limit,data.invite)
+    text=text.."\n"..(data.wins_needed==1 and "一局定胜负" or "三局两胜").." · 交替出牌 · 每轮每人最多两张"
+    if data.series then text=text.." · "..table.concat(data.series.score,"∶") end
     room.message(title,text,"复制房间地址","返回",function(yes)
         if yes then
             StaticFindObject("/Script/LowEntryExtendedStandardLibrary.Default__LowEntryExtendedStandardLibrary"):ClipboardSet(data.invite)

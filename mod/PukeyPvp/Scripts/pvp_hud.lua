@@ -1,5 +1,6 @@
 -- Small native UMG additions. The original table, cards and controls stay live.
 local M={opened=false}
+local duel=require("duel")
 local menu=require("menu")
 local log,send
 local dialogPath="/Game/Bacchus/Art/UI/Setting/WB_Setting_Confirm.WB_Setting_Confirm_C"
@@ -130,7 +131,14 @@ local function ensure(pc)
     M.label:SetFont(template.MessageText.Font)
     M.label:SetJustification(1)
     M.label:SetColorAndOpacity({SpecifiedColor={R=1,G=.82,B=.91,A=1},ColorUseRule=0})
-    M.labelSlot=place(canvas,M.label,0,85,910,55,.5)
+    M.labelSlot=place(canvas,M.label,0,85,1100,55,.5)
+    M.detail=control("TextBlock",shell.WidgetTree,"PvpDuelInfo")
+    M.detail:SetVisibility(3)
+    M.detail:SetFont(template.MessageText.Font)
+    M.detail:SetJustification(1)
+    M.detail:SetColorAndOpacity({SpecifiedColor={R=1,G=.95,B=.83,A=1},ColorUseRule=0})
+    M.detail:SetShadowOffset({X=2,Y=2})
+    place(canvas,M.detail,0,137,1050,55,.5)
     M.chatLine=control("TextBlock",shell.WidgetTree,"PvpDialogueChat")
     M.chatLine:SetVisibility(3)
     M.chatLine:SetFont(template.MessageText.Font)
@@ -242,7 +250,8 @@ function M.update(session,value,state,g,pc)
     elseif session.seat==2 then label=observerLabel(session,value)
     elseif value and value.winner~=nil then
         label=M.resultLabel(session,value.winner,state.room)
-    elseif os.clock()-M.started<4 then label="开局抽签结果："..first
+    elseif os.clock()-M.started<4 and not (value and value.special_event) then
+        label=(session.series and session.series.game>1 and "本局轮换 · " or "开局抽签 · ")..first
     elseif value then
         local choosing=value.normal_pick or value.phase:find("SelectGlass") or value.phase=="glass"
         local active=value.actor==session.seat
@@ -262,7 +271,14 @@ function M.update(session,value,state,g,pc)
             if (value.trick_cost or 0)>0 then
                 local money=require("contexts").session.original.CurrentCoins
                 label=string.format("金币 %d · 每张消耗 %d · %s",money,value.trick_cost,money<value.trick_cost and "余额不足" or label)
-            elseif available==0 then label=label.." · 点击「对决」继续" end
+            elseif available==0 then label="无可用牌" end
+        end
+        if value.phase:find("SelectTrickCard") and not value.discard and not value.selecting and value.actor>=0 then
+            if active then
+                local used=value.card_uses and value.card_uses[session.seat+1] or 0
+                local hint=value.passes==1 and "对决进入选杯" or "对决跳过"
+                label=string.format("已出 %d/2 · %s · %s",used,label,hint)
+            else label="对方正在出牌" end
         end
         if value.phase:find("DrawCard") and not value.discard then label=active and "你正在抽牌" or "对方正在抽牌" end
         if value.special_event then
@@ -282,6 +298,24 @@ function M.update(session,value,state,g,pc)
     if connected and session.ownerNoticeUntil and os.clock()<session.ownerNoticeUntil and value and value.winner==nil then
         label=(session.owner and "你已成为房主" or (session.lastOwner+1).."号已成为房主").." · "..label
     end
+    local info={}
+    local moves=value and value.moves or {}
+    local move=moves[#moves]
+    if connected and value and value.winner==nil and not value.settlement and not value.special_event then
+        if session.series and session.winsNeeded==2 then
+            local s=session.series
+            local left=session.seat==1 and 2 or 1
+            info[#info+1]=string.format("第%d局 %d∶%d",s.game,s.score[left],s.score[3-left])
+        end
+        if session.series and session.series.overtime then info[#info+1]="加时赛 · 禁用手牌" end
+        if value.phase:find("SelectTrickCard") then
+            local who=session.seat==2 and (session.players[value.cup_first+1]+1).."号" or value.cup_first==session.seat and "你" or "对方"
+            info[#info+1]=who.."先选杯"
+            if move and move.turn==value.turn then info[#info+1]="上一步 "..duel.describe(move,session) end
+        end
+    end
+    local detail=table.concat(info,"  ·  ")
+    if M.lastDetail~=detail then M.detail:SetText(FText(detail));M.lastDetail=detail end
     local placement=value and value.settlement and "score" or value and value.drink_offer and "offer" or "turn"
     if M.placement~=placement then
         M.placement=placement
@@ -317,9 +351,17 @@ function M.update(session,value,state,g,pc)
         M.latestId=latest.id
         M.chatLine:SetText(FText(sender(session,latest)..preview(latest.text,80)))
     end
-    local historyKey=latest and tostring(latest.id) or "empty"
+    local historyKey=tostring(latest and latest.id)..":"..tostring(value and value.sequence)
+
     if M.opened and valid(M.dialog) and M.historyKey~=historyKey then
-        local lines={"聊天 · Enter 发送 · 最多256字"}
+        local lines={}
+        if move then
+            lines[1]="最近出牌"
+            for _,entry in ipairs(moves) do
+                lines[#lines+1]=string.format("第%d轮   %s",entry.turn+1,duel.describe(entry,session))
+            end
+        end
+        lines[#lines+1]="聊天 · Enter 发送 · 最多256字"
         for i=math.max(1,#history-7),#history do
             local item=history[i]
             if item.room_id==session.roomId then lines[#lines+1]=sender(session,item)..item.text end
@@ -373,7 +415,7 @@ function M.reset()
     M.refocus=nil
     M.close()
     M.offline=false
-    M.placement=nil;M.labelSlot=nil
+    M.placement=nil;M.labelSlot=nil;M.detail=nil;M.lastDetail=nil
     if valid(M.root) then M.root:RemoveFromParent() end
     M.root=nil;M.label=nil;M.chatLine=nil;M.chatButton=nil;M.session=nil;M.started=nil;M.lastLabel=nil;M.readId=0;M.buttonLabel=nil;M.latestId=nil;M.chatFont=nil
 end

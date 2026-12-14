@@ -242,6 +242,10 @@ settings=function(title)
         {"人数上限 "..data.capacity,function() limits(title,"capacity","人数上限",capacities) end},
         {"酒量上限 "..data.alcohol_limit,function() limits(title,"alcohol_limit","酒量上限",{15,19,25,30}) end},
         {"基础手牌上限 "..data.hand_limit,function() limits(title,"hand_limit","基础手牌上限",{3,4,5,6}) end},
+        {"赛制 · "..(data.wins_needed==1 and "一局定胜负" or "三局两胜"),function()
+            options(title,{{"三局两胜",function() configure(title,{wins_needed=2}) end},
+                {"一局定胜负",function() configure(title,{wins_needed=1}) end},{"返回",settings}})
+        end},
         {"返回",M.open}
     })
 end
@@ -345,6 +349,9 @@ function M.open(title)
     local entries={}
     if data.seat<2 then
         local label=data.ready[data.seat+1] and "已准备" or "准备开始"
+        if data.series and not data.series.champion then
+            label=label.." "..table.concat(data.series.score,"∶")
+        end
         entries[1]={label.." · "..name(data.member),function(t) actions.ready(t,data.revision) end}
     end
     if data.owner then

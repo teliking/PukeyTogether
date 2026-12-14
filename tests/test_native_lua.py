@@ -9,6 +9,83 @@ class NativeLuaTests(unittest.TestCase):
         self.lua=LuaRuntime()
         self.lua.globals().scripts=str(SCRIPTS).replace('\\','/')
         self.lua.execute('package.path=scripts.."/?.lua;"..package.path')
+    def test_initiative_round_rotation_and_temporary_reversal(self):
+        self.lua.execute('''
+            local d=require("duel")
+            for opening=0,1 do
+                for turn=0,11 do
+                    local first=d.first(opening,turn)
+                    assert(first==(turn%2==0 and opening or 1-opening))
+                    assert(d.first(opening,turn,true)==1-first)
+                    assert(d.new(opening,turn).seat==2-first)
+                end
+            end
+        ''')
+
+    def test_alternating_cards_reset_passes_and_skip_exhausted_hands(self):
+        self.lua.execute('''
+            local m=require("duel")
+            for opening=0,1 do
+                local d=m.new(opening,0)
+                local a=d.seat;local b=3-a
+                assert(m.finish(d)==b and d.passes==1)
+                m.commit(d,1);m.commit(d,5)
+                assert(m.finish(d)==a and d.passes==0 and d.used[b]==1)
+                m.commit(d,8);assert(m.finish(d)==b)
+                m.commit(d,4);assert(m.finish(d)==a and d.closed[b])
+                m.commit(d,10);assert(not m.finish(d) and d.done and d.used[a]==2)
+                d=m.new(opening,0)
+                assert(m.finish(d)==b and not m.finish(d) and d.done)
+                for _,forced in ipairs({2,5,6}) do
+                    d=m.new(opening,0);m.commit(d,forced)
+                    assert(m.finish(d)==b and d.closed[a])
+                    m.commit(d,1);assert(m.finish(d)==b)
+                    assert(not m.finish(d) and d.done)
+                end
+            end
+        ''')
+
+    def test_round_log_is_bounded_and_does_not_include_cancelled_targets(self):
+        self.lua.execute('''
+            local m=require("duel")
+            local history={}
+            for turn=0,20 do
+                local d=m.new(0,turn,history)
+                m.commit(d,1)
+                assert(m.locked(d));m.cancel(d);assert(not m.locked(d))
+                m.finish(d)
+                m.commit(d,4);m.finish(d)
+            end
+            assert(#history==24 and history[23].card==0 and history[24].card==4)
+            assert(m.describe(history[24],{seat=0})=="你 · 恶魔的祝福")
+            assert(m.describe(history[23],{seat=2,players={2,3}})=="4号 · 跳过")
+        ''')
+
+    def test_pick_queue_balanced_for_all_quotas(self):
+        self.lua.execute('''
+            local m=require("duel")
+            for a=0,2 do for b=0,2 do for first=1,2 do
+                local counts={0,0};local need={a,b};local last
+                for i=1,a+b do
+                    local seat=assert(m.nextPick(first,counts,need))
+                    if counts[1]<a and counts[2]<b then
+                        assert(seat==(last and 3-last or first))
+                    end
+                    counts[seat]=counts[seat]+1;last=seat
+                end
+                assert(counts[1]==a and counts[2]==b and not m.nextPick(first,counts,need))
+            end end end
+        ''')
+
+    def test_simultaneous_bust_uses_personal_limits(self):
+        self.lua.execute('''
+            local d=require("duel")
+            local a={AlcoholMax=15,AlcoholCurrent=17}
+            local b={AlcoholMax=19,AlcoholCurrent=20}
+            assert(d.bust(a,b)==1 and d.bust(b,a)==0)
+            b.AlcoholCurrent=21;assert(d.bust(a,b)==-1)
+        ''')
+
     def test_direct_address_handles_ime_and_default_port(self):
         normalize=self.lua.eval('require("room").serverAddress')
         self.assertEqual(normalize(" 127.0.0.1： 38172 "),"127.0.0.1:38172")

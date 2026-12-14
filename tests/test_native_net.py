@@ -17,6 +17,14 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):Agent.validate_action(dict(base,**changes))
         value=Agent.validate_action(dict(base,function='/anything',address='0x1234'))
         self.assertNotIn('function',value);self.assertNotIn('address',value)
+    def test_spectator_move_log_contains_only_committed_public_information(self):
+        from pukey_pvp.native_net import public_snapshot
+        entry=dict(turn=1,actor=0,card=1,private_peek=100,target="cup-2")
+        view=public_snapshot(dict(cup_first=1,moves=[entry]*30+[dict(entry,actor=2)],hand=[8]))
+        self.assertEqual(view["cup_first"],1)
+        self.assertEqual(view["hand"],[])
+        self.assertEqual(view["moves"],[dict(turn=1,actor=0,card=1)]*23)
+
     async def asyncSetUp(self):
         self.temp=tempfile.TemporaryDirectory();root=Path(self.temp.name)
         self.host=Agent(root/"host");self.guest=Agent(root/"guest")
@@ -335,6 +343,60 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda:self.guest.room['phase']=='playing')
         with self.assertRaisesRegex(ValueError,'上一局'):
             await self.guest.command({'type':'action','action':{'kind':'card','id':'late','turn':1,'card':0,'room_id':previous}})
+    async def start_game(self):
+        await self.host.command(dict(type="ready"))
+        await self.guest.command(dict(type="ready"))
+        await self.until(lambda:self.guest.room["phase"]=="initializing")
+        await self.host.command(dict(type="initialized"))
+        await self.guest.command(dict(type="initialized"))
+        await self.until(lambda:self.guest.room["phase"]=="playing")
+        self.assertEqual(self.guest.room["series"],self.host.room["series"])
+        return self.guest.room["first_player"]
+
+    async def finish_game(self,winner):
+        await self.host.command(dict(type="match_finished",room_id=self.host.room["id"],winner=winner))
+        await self.until(lambda:self.guest.room["phase"]=="finished")
+        self.assertEqual(self.guest.room["series"],self.host.room["series"])
+        return self.guest.room["series"]
+
+    async def test_series_alternates_opening_rejects_stale_result_and_resets(self):
+        await self.connect()
+        first=await self.start_game()
+        old=self.host.room["id"]
+        self.assertEqual((await self.finish_game(1))["score"],[0,1])
+        self.assertEqual(await self.start_game(),1-first)
+        with self.assertRaisesRegex(ValueError,"上一局"):
+            await self.host.command(dict(type="match_finished",room_id=old,winner=1))
+        self.assertEqual((await self.finish_game(-1))["score"],[0,1])
+        self.assertEqual(await self.start_game(),first)
+        self.assertTrue(self.host.room["series"]["overtime"])
+        self.assertEqual((await self.finish_game(0))["score"],[1,1])
+        self.assertEqual(await self.start_game(),1-first)
+        self.assertFalse(self.host.room["series"]["overtime"])
+        result=await self.finish_game(0)
+        self.assertEqual((result["score"],result["champion"]),([2,1],0))
+        await self.start_game()
+        self.assertEqual(self.host.room["series"]["score"],[0,0])
+        self.assertEqual(self.host.room["series"]["game"],1)
+
+    async def test_series_changes_and_abort(self):
+        await self.connect()
+        await self.start_game();await self.finish_game(1)
+        second=await self.start_game()
+        await self.host.manage(dict(op="end",room_id=self.host.room["id"]))
+        await self.until(lambda:self.guest.room["phase"]=="lobby")
+        self.assertEqual(await self.start_game(),second)
+        self.assertEqual(self.host.room["series"]["game"],2)
+        self.assertEqual((await self.finish_game(-1))["score"],[0,1])
+        await self.host.configure(dict(capacity=3))
+        self.assertEqual(self.host.room["series"]["score"],[0,1])
+        await self.host.configure(dict(players=[1,0]))
+        self.assertNotIn("series",self.host.room)
+        await self.host.configure(dict(players=[0,1],wins_needed=1))
+        await self.until(lambda:self.guest.room["revision"]==self.host.room["revision"])
+        await self.start_game()
+        self.assertEqual((await self.finish_game(1))["champion"],1)
+
     async def test_lottery_is_shared_and_only_drawn_after_both_ready(self):
         await self.connect()
         self.assertNotIn('first_player',self.host.room)

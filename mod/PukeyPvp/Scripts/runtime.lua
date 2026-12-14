@@ -1,6 +1,7 @@
 local M={session=nil,phase="loading",actor=0,sequence=0,seen={},lastEvent=0,inputNonce=string.format("%08X",math.random(0,0x7fffffff))}
 local contexts=require("contexts")
 local turns=require("turns")
+local duel=require("duel")
 local json=require("json")
 local board=require("board")
 local hud=require("pvp_hud")
@@ -47,8 +48,7 @@ local function status(value)
         total_tp=value.TotalTP,threshold=value.LevelUpThreshold,
         total_alcohol=value.TotalAlcoholConsumed}
 end
-local function usable(g,item,seat)
-    if not g:CanUseTrick(item,{}) then return false end
+local function fits(g,item,seat)
     local id=item.SkillItemID
     if id~=2 and id~=5 and id~=6 then return true end
     local count=0
@@ -56,6 +56,11 @@ local function usable(g,item,seat)
         if valid(cup) and not cup.bHidden and not valid(cup.SelectedBy) then count=count+1 end
     end
     return turns.cardFits(id,seat,count)
+end
+local function usable(g,item,seat)
+    local d=turns.duel
+    if duel.locked(d) then return false end
+    return g:CanUseTrick(item,{}) and fits(g,item,seat)
 end
 function M.handCounts(g,value)
     local total,available,sealed=0,0,0
@@ -119,7 +124,9 @@ local function applyAction(event)
         assert(interaction.handVisible(M.hostView,event.seat) and not M.hostView.discard,"请等待出牌阶段")
         local item=contexts.array(contexts.session.original.CurrentSkillItems)[a.card+1]
         assert(valid(item) and usable(g,item,event.seat+1),"这张手牌当前不可用")
-        findCard(g,a.card):Pressed()
+        local card=findCard(g,a.card)
+        if turns.duel then turns.duel.submittedUntil=os.clock()+1.5 end
+        card:Pressed()
         -- Invalidate queued clicks on this slot before the next card slides in.
         M.sequence=M.sequence+1
     elseif a.kind=="discard" then
@@ -170,6 +177,22 @@ local function showResult(winner)
         message=winner<0 and "本局平局" or (M.session.players[winner+1]+1).."号获胜"
     end
     local summary=string.format("%s  ·  第 %d 轮\n%s",message,value.turn+1,settlement.score(value,M.session.seat))
+    local series=M.session.series
+    local againLabel="再来一局"
+    if series and M.session.winsNeeded==2 then
+        local score={series.score[1],series.score[2]}
+        if winner>=0 then score[winner+1]=score[winner+1]+1 end
+        local ended=math.max(score[1],score[2])>=2
+        local result=ended and "系列赛结束" or winner<0 and "平局不计分" or "三局两胜"
+        if ended and M.session.seat<2 then result=winner==M.session.seat and "赢得系列赛" or "系列赛失利" end
+        if not ended then againLabel="准备下一局" end
+        local first=M.session.seat==1 and 2 or 1
+        summary=summary..string.format("\n%s · %s %d∶%d",result,M.session.seat==2 and "甲乙" or "你与对方",score[first],score[3-first])
+    end
+    if winner<0 then
+        againLabel="准备加时"
+        summary=summary.."\n加时赛 · 距上限 1 点，禁用手牌"
+    end
     if M.session.party or M.session.seat==2 then
         require("room").message(nil,summary,"返回房间","离开房间",function(stay)
             if stay then require("lobby").returnToRoom(M.session.roomId) end
@@ -178,7 +201,7 @@ local function showResult(winner)
         end)
         return
     end
-    require("room").message(nil,summary,"再来一局","返回主菜单",function(again)
+    require("room").message(nil,summary,againLabel,"返回主菜单",function(again)
         if again then send({type="ready"}) else M.stop();send({type="leave"}) end
     end,"等待对方准备")
 end
@@ -249,6 +272,8 @@ function M.begin(roomId,seat,firstPlayer)
         for _,field in ipairs({"bHasSeenFirstPlayHelp","bHasSeenLevelHelp","bHasSeenFamTrickHelp","bHasSeenDrinkDeckHelp","bHasSeenFamRuleSuggest"}) do progress.SaveData[field]=true end
     end
     M.session={roomId=roomId,seat=seat,firstPlayer=firstPlayer or (verified.room and verified.room.first_player) or 0,loadingAt=os.time(),initialized=false}
+    M.session.series=room.series
+    M.session.winsNeeded=room.wins_needed
     M.session.member=room.member
     M.session.owner=room.owner
     M.session.players=room.players
@@ -341,7 +366,8 @@ local function hostSnapshot(g)
         cancel:SetRenderOpacity(turns.active==1 and 1 or 0)
         cancel:SetIsEnabled(turns.active==1)
     end
-    if (skillBusy or skillVisual) and not special and not targeting then actor=-1 end
+    local d=turns.duel
+    if (skillBusy or skillVisual or duel.locked(d)) and not special and not targeting then actor=-1 end
     local settling=M.phase:find("SelectedGlassBoth") or M.phase:find("Cheer")
     local details=settling and settlement.capture(g.CurrentTurn) or nil
     if details then require("animations").capture(details) end
@@ -351,7 +377,12 @@ local function hostSnapshot(g)
         drink_offer=drinks,choice_balance=special and M.session.choice and s.original.CurrentCoins,
         can_cancel=not not (turns.active==2 and canCancel),trick_cost=g:GetTrickUseCoinCost(),
         draw=turns.active==2 and M.phase=="GA_MainGameState_DrawCard_C" and draw.capture() or nil,
-        first_player=M.session.firstPlayer,reverse=g.bIsReverseGlassSelect,board_revision=board.revision,special_event=special,rules=require("rules").capture(g),
+        first_player=M.session.firstPlayer,
+        cup_first=turns.roundTurn==g.CurrentTurn and turns.roundFirst or duel.first(M.session.firstPlayer,g.CurrentTurn,g.bIsReverseGlassSelect),
+        moves=turns.history,
+        card_uses=d and d.turn==g.CurrentTurn and d.used or nil,
+        passes=d and not d.done and d.passes or nil,
+        reverse=g.bIsReverseGlassSelect,board_revision=board.revision,special_event=special,rules=require("rules").capture(g),
         normal_pick=normalPick,
         hand=cards,opponent_hand_count=#contexts.array(other.CurrentSkillItems),glasses=glasses,
         you=status(localStatus),opponent=status(opposite),coins=own.CurrentCoins,limit=own.BaseHandLimit,
@@ -627,7 +658,7 @@ function M.tick(state)
         library:GetGameInstanceSubsystem(pc,StaticFindObject("/Script/ChobiScript.CBS_ScriptSubsystem")):AbortAll()
         if M.session.seat==0 then
             if not turns.enabled then
-                if not M.enabling then M.enabling=true;turns.enable(log,M.session.firstPlayer) end
+                if not M.enabling then M.enabling=true;turns.enable(log,M.session.firstPlayer,M.session.series and M.session.series.overtime) end
                 return
             end
         else
@@ -661,16 +692,32 @@ function M.tick(state)
             end
             for _,drinker in ipairs({g.Player,g.Bartender}) do
                 drinker.DrinkerStatus:SetAlcoholMax(M.session.alcoholLimit)
+                if turns.overtime then drinker.DrinkerStatus:SetCurrentAlcohol(M.session.alcoholLimit-1,false) end
             end
             log("Started native PvP battle after both clients initialized")
         end
         local projection=hostSnapshot(g);M.actor=projection.actor;M.hostSelecting=projection.selecting;M.specialEvent=projection.special_event
         turns.refreshMasks(g)
         turns.refreshStatusViews(g)
+        local d=turns.duel
+        if d and d.pending and not d.done and M.phase=="GA_MainGameState_SelectTrickCard_C" then
+            local view=g.MainGameDirector.HandCardsWidget
+            if projection.skill_busy or projection.skill_visual or projection.selecting or projection.special_event
+                or projection.discard or valid(g.TrickCancelSkillItem) or not valid(view) then
+                d.readyAt=nil
+            else
+                d.readyAt=d.readyAt or os.clock()+0.25
+                if os.clock()>=d.readyAt and (not d.ending or os.clock()-d.ending>1.5) then
+                    d.ending=os.clock()
+                    view[finishName](view)
+                    return
+                end
+            end
+        end
         M.hostView=projection
         send({type="snapshot",snapshot=projection})
         if M.result~=nil and not M.resultSent then
-            M.resultSent=true;send({type="match_finished",winner=M.result});showResult(M.result)
+            M.resultSent=true;send({type="match_finished",winner=M.result,room_id=M.session.roomId});showResult(M.result)
         end
         local hand=g.MainGameDirector.HandCardsWidget
         if valid(hand) then
@@ -711,12 +758,31 @@ function M.setup(logger,request)
             if object:IsA("/Script/Bacchus.BCS_Glass") then turns.maskHostGlass(object) end
         end
     end
+    -- The local hand uses native widgets directly. Give those widgets the
+    -- same cup reservation check as replicated card commands.
+    RegisterHook("/Script/Bacchus.BCS_MainGameSubsystem:CanUseTrick",function()end,function(ctx,result,item)
+        if not turns.enabled or not turns.duel or turns.duel.done or not result:get() then return end
+        local card=item:get()
+        if valid(card) and not fits(ctx:get(),card,turns.active) then return false end
+    end)
+    RegisterHook("/Script/Bacchus.BCS_MainGameSubsystem:NotifyTrickUsed",function(_,item)
+        if M.session and M.session.seat==0 and M.phase=="GA_MainGameState_SelectTrickCard_C" then
+            local card=item:get()
+            if valid(card) then turns.played(card.SkillItemID) end
+        end
+    end)
+    RegisterHook("/Script/Bacchus.BCS_MainGameSubsystem:CancelCurrentTrickUse",function()end,function(_,result)
+        if turns.enabled and turns.duel and result and result:get() then
+            duel.cancel(turns.duel)
+        end
+    end)
     RegisterCustomEvent("OpenToPlayer",privateGlass)
     RegisterCustomEvent("Update Text",privateGlass)
     RegisterCustomEvent("K2_ActivateAbility",function(context)
         local object=context:get()
         if require("events").activation(object) or hud.activation(object) or not M.session then return end
         if M.session.seat==0 then
+            if object:IsA("/Script/Bacchus.BCS_MainGameStateAbility") then choices.close(M.session) end
             turns.onAbility(object)
             -- A new skill target is a new input turn even within one card phase.
             -- Late clicks from the previous skill must never select its target.
@@ -731,7 +797,7 @@ function M.setup(logger,request)
             if not valid(target) then return end
             for i,glass in ipairs(contexts.array(g.GlassPlacementHandler.GlassesOnBoard)) do if target:GetAddress()==glass:GetAddress() then command("glass",i-1) end end
         elseif M.session.seat==0 and object:IsA("/Script/Bacchus.BCS_MainGameStateAbility") then
-            choices.close(M.session);draw.clear()
+            draw.clear()
             M.phase=object:GetClass():GetFName():ToString();M.sequence=M.sequence+1
             M.session.deckAbility=M.phase=="GA_MainGameState_PlayDrinkToBoard_C" and object or nil
             if M.phase=="GA_MainGameState_SelectedGlassBoth_C" then
@@ -755,7 +821,9 @@ function M.setup(logger,request)
             end
             log("Native phase "..M.phase.." actor="..tostring(turns.active-1).." sequence="..M.sequence)
             if M.result==nil then
-                if M.phase=="GA_MainGameState_BustBoth_C" then M.result=-1
+                if M.phase=="GA_MainGameState_BustBoth_C" then
+                    local g=turns.enabled and world()
+                    M.result=g and duel.bust(g.Player.DrinkerStatus,g.Bartender.DrinkerStatus) or -1
                 elseif M.phase=="GA_MainGameState_BustPlayer_C" then M.result=2-turns.active
                 elseif M.phase=="GA_MainGameState_BustBartender_C" then M.result=turns.active-1 end
             end
