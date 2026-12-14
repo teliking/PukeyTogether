@@ -61,6 +61,14 @@ jobs:
           mkdir check
           tar -xzf PukeyTogether-Server-linux-x86_64.tar.gz -C check
           check/PukeyTogether-Server --help
+      - name: Extract this tag's changelog entry
+        if: matrix.platform == 'linux' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          awk -v tag="$GITHUB_REF_NAME" '
+            /^## / { active = index($0, "## [" tag "](") == 1; next }
+            active { print }
+          ' CHANGELOG.md > dist/changes.md
+          grep -q '[^[:space:]]' dist/changes.md || { echo "Missing CHANGELOG.md entry for $GITHUB_REF_NAME"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: packages-${{ matrix.platform }}
@@ -72,6 +80,7 @@ jobs:
             dist/PukeyTogether-Full.exe
             dist/PukeyTogether-Server.exe
             dist/SHA256SUMS.txt
+            dist/changes.md
             dist/PukeyTogether-Server-linux-x86_64.tar.gz
             dist/PukeyTogether-Server-linux-x86_64.tar.gz.sha256
 
@@ -106,11 +115,11 @@ jobs:
           cat > ../notes.md <<EOF
           《酒鬼女神的酒诡》非官方联机补丁，支持两人对战、最多六人观战和游戏内聊天。
 
-          **协议 9** · 请同时更新客户端和独立服。旧版协议 8 无法混用。
+          EOF
+          cat changes.md >> ../notes.md
+          cat >> ../notes.md <<EOF
 
-          - 每轮轮换选杯先手，后选杯的一方先出牌。双方交替出牌，每人每轮最多两张，连续两次跳过后选杯。
-          - 双杯按顺序交替选择。按 T 可回看公开出牌记录，不显示私人查验结果。
-          - 默认三局两胜，房主可切换至一局定胜负。双方同时达到酒量上限时按超出值判定，平局进入加时。
+          [完整更新日志]($base/CHANGELOG.md)
 
           **玩家和观众下载 PukeyTogether-Client.exe 即可。** 请在游戏关闭时安装。所有成员使用同一版本。
 

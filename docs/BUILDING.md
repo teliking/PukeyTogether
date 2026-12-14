@@ -44,7 +44,7 @@ python src/Server.py --config server.json
 
 在 [Build and release](https://github.com/teliking/PukeyTogether/actions/workflows/release.yml) 中选择 **Run workflow** 可手动构建。任务会保留两个平台的构建产物 14 天。手动运行不会创建 Release。
 
-发布新版本时，先更新 `src/pukey_pvp/__init__.py` 的版本号、README 的下载链接和兼容性说明，确认两个平台的测试均通过。将代码推送至主分支后，给该提交创建并推送与版本号一致的标签。
+发布新版本时，在 [更新日志](../CHANGELOG.md) 顶部按已有格式增加当前版本的二级标题和说明。发布流程会把对应版本的小节写入 Release，找不到对应条目时会停止发布。再更新 `src/pukey_pvp/__init__.py` 的版本号、README 的下载链接和兼容性说明，确认两个平台的测试均通过。将代码推送至主分支后，给该提交创建并推送与版本号一致的标签。
 
 ```sh
 version=$(python -c 'from src.pukey_pvp import VERSION; print(VERSION)')

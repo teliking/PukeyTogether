@@ -2,7 +2,7 @@
 
 **《酒鬼女神的酒诡》非官方多人联机补丁**。在原版游戏里和朋友对战，两人上桌，最多六人观战。支持局域网开房和 Windows、Linux 独立服务器。
 
-[下载预览版](https://github.com/teliking/PukeyTogether/releases/tag/v0.7.0-preview.1) · [安装与联机](#快速开始) · [对战规则](#对战规则) · [开服指南](deploy/README.md) · [源码构建](docs/BUILDING.md) · [反馈问题](https://github.com/teliking/PukeyTogether/issues)
+[下载预览版](https://github.com/teliking/PukeyTogether/releases/tag/v0.7.0-preview.1) · [更新日志](CHANGELOG.md) · [安装与联机](#快速开始) · [对战规则](#对战规则) · [开服指南](deploy/README.md) · [源码构建](docs/BUILDING.md) · [反馈问题](https://github.com/teliking/PukeyTogether/issues)
 
 > [!IMPORTANT]
 > 当前版本为 **v0.7.0-preview.1**，联机协议为 **9**。客户端仅适配 Windows x64 上的 Steam 版 **1.0.1**（构建 **27263398**）。旧版协议 8 无法加入新版房间。玩家、观众和服主请一起更新，或一起使用 [v0.6.0-preview.1](https://github.com/teliking/PukeyTogether/releases/tag/v0.6.0-preview.1)。
