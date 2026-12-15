@@ -239,6 +239,9 @@ settings=function(title)
     for i=math.max(2,#data.members),8 do capacities[#capacities+1]=i end
     options(title,{
         {"选人 · "..pair(data),contenders},
+        {"擂台赛 · "..(data.arena==1 and "胜者留桌" or "关"),function()
+            configure(title,{arena=data.arena==1 and 0 or 1})
+        end},
         {"人数上限 "..data.capacity,function() limits(title,"capacity","人数上限",capacities) end},
         {"酒量上限 "..data.alcohol_limit,function() limits(title,"alcohol_limit","酒量上限",{15,19,25,30}) end},
         {"基础手牌上限 "..data.hand_limit,function() limits(title,"hand_limit","基础手牌上限",{3,4,5,6}) end},
@@ -340,10 +343,47 @@ function M.refresh(data)
     if not data or data.phase=="initializing" or data.phase=="playing" then M.close();return end
     if signature(data)~=lobbyKey and valid(owner) then M.open(owner) end
 end
+local function history(title)
+    local records=require("records")
+    local function rounds(game,i)
+        local rows=game.report.rounds
+        if not rows[i] then history(title);return end
+        M.message(title,records.round(rows[i],game.seat),rows[i+1] and "下一轮" or "返回战绩","返回菜单",function(nextRow)
+            if nextRow then rounds(game,i+1) else M.open(title) end
+        end)
+    end
+    local function games(page)
+        local list={}
+        for i=page,page+3 do
+            local game=records.games[i]
+            if game then
+                local a=game.seat+1
+                local outcome=game.winner<0 and "平" or game.winner==game.seat and "胜" or "负"
+                local label=string.format("%s · %s · %d/%d",game.time,outcome,game.score[a],game.score[3-a])
+                list[#list+1]={label,function()
+                    M.message(title,label.."\n"..records.summary(game.report,game.seat),"逐轮回顾","返回",function(yes)
+                        if yes then rounds(game,1) else games(page) end
+                    end)
+                end}
+            end
+        end
+        if page>1 then list[#list+1]={"上一页",function() games(page-4) end} end
+        if records.games[page+4] then list[#list+1]={"下一页",function() games(page+4) end} end
+        list[#list+1]={"返回",history}
+        options(title,list)
+    end
+    if #records.games==0 then
+        M.message(title,"还没有完成的对局。","返回","关闭",function(back) if back then M.open(title) end end)
+    else
+        M.message(title,records.stats(),"查看对局","返回",function(yes)
+            if yes then games(1) else M.open(title) end
+        end)
+    end
+end
 function M.open(title)
     local data=actions.data()
     if not data then
-        options(title,{{"创建房间",actions.host},{"加入服务器",actions.direct},{"剪贴板加入房间",actions.join},{"返回"}})
+        options(title,{{"创建房间",actions.host},{"加入服务器",actions.direct},{"剪贴板加入房间",actions.join},{"本地战绩",history},{"返回"}})
         return
     end
     local entries={}
@@ -359,6 +399,7 @@ function M.open(title)
         entries[#entries+1]={"房主管理",M.manage}
     end
     entries[#entries+1]={data.seat==2 and ("观战 · "..name(data.member)) or ("房间信息 "..#data.members.."/"..data.capacity),actions.info}
+    entries[#entries+1]={"本地战绩",history}
     entries[#entries+1]={"离开房间",actions.leave}
     entries[#entries+1]={"返回"}
     options(title,entries)

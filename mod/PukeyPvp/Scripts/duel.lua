@@ -15,7 +15,7 @@ function M.cancel(d)
     d.pending=nil;d.ending=nil;d.readyAt=nil;d.submittedUntil=nil
 end
 function M.commit(d,id)
-    if d.done or d.pending or not id or id<1 or id>10 or id==9 then return end
+    if d.done or d.pending or not id or id<1 or id>10 then return end
     d.pending=id
 end
 function M.finish(d)
@@ -27,7 +27,7 @@ function M.finish(d)
     if #d.history>24 then table.remove(d.history,1) end
     if id then
         d.used[seat]=d.used[seat]+1
-        d.closed[seat]=d.used[seat]>=2 or id==2 or id==5 or id==6
+        d.closed[seat]=d.used[seat]>=2 or id==2 or id==5 or id==6 or id==9
         d.passes=0
     else
         d.passes=d.passes+1
@@ -38,7 +38,7 @@ function M.finish(d)
     d.done=d.passes>=2 or (d.closed[1] and d.closed[2])
     if not d.done then d.seat=other;return other end
 end
-local names={[0]="跳过","查验","双杯双饮","冷静","恶魔的祝福","错乱之钟","碎杯破局","兴奋剂","天堂地狱",[10]="重置一饮"}
+local names={[0]="跳过","查验","双杯双饮","冷静","恶魔的祝福","错乱之钟","碎杯破局","兴奋剂","天堂地狱","呕吐之吻",[10]="重置一饮"}
 function M.describe(entry,session)
     local who=entry.actor==session.seat and "你" or "对方"
     if session.seat==2 then who=(session.players[entry.actor+1]+1).."号" end

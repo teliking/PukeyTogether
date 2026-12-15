@@ -139,6 +139,16 @@ local function ensure(pc)
     M.detail:SetColorAndOpacity({SpecifiedColor={R=1,G=.95,B=.83,A=1},ColorUseRule=0})
     M.detail:SetShadowOffset({X=2,Y=2})
     place(canvas,M.detail,0,137,1050,55,.5)
+    M.cueIcon=control("Image",shell.WidgetTree,"PvpActionIcon")
+    M.cueIcon:SetVisibility(1)
+    place(canvas,M.cueIcon,0,258,96,120,.5)
+    M.cueText=control("TextBlock",shell.WidgetTree,"PvpActionName")
+    M.cueText:SetFont(template.MessageText.Font)
+    M.cueText:SetJustification(1)
+    M.cueText:SetShadowOffset({X=2,Y=2})
+    M.cueText:SetColorAndOpacity({SpecifiedColor={R=1,G=.78,B=.42,A=1},ColorUseRule=0})
+    M.cueText:SetVisibility(1)
+    place(canvas,M.cueText,0,196,500,54,.5)
     M.chatLine=control("TextBlock",shell.WidgetTree,"PvpDialogueChat")
     M.chatLine:SetVisibility(3)
     M.chatLine:SetFont(template.MessageText.Font)
@@ -222,6 +232,7 @@ function M.resultLabel(session,winner,room)
 end
 function M.update(session,value,state,g,pc)
     M.session=session;ensure(pc)
+    require("table_cues").update(M,session,value)
     if state.room then
         session.owner=state.room.owner
         M.muted=state.room.muted
@@ -245,7 +256,7 @@ function M.update(session,value,state,g,pc)
     M.cancelButton:SetVisibility((cancel or watching) and 0 or 1)
     local first=session.firstPlayer==session.seat and "你先手，对方后手" or "对方先手，你后手"
     if not M.started then M.started=os.clock() end
-    local label
+    local label,hints
     if not connected then label="对方已断线，等待重新连接…"
     elseif session.seat==2 then label=observerLabel(session,value)
     elseif value and value.winner~=nil then
@@ -265,7 +276,8 @@ function M.update(session,value,state,g,pc)
         if value.discard then
             label=active and string.format("请选择要弃掉的手牌  %d / %d",#value.discard_selected,value.discard_required) or "对方正在弃牌…"
         elseif require("interaction").handVisible(value,session.seat) then
-            local total,available,sealed=require("runtime").handCounts(g,value)
+            local total,available,sealed,reasons=require("runtime").handCounts(g,value)
+            hints=reasons
             label=string.format("可出牌 %d / %d",available,total)
             if sealed>0 then label=label.." · 封印 "..sealed end
             if (value.trick_cost or 0)>0 then
@@ -288,7 +300,10 @@ function M.update(session,value,state,g,pc)
             if value.phase:find("SuggestChangeRules") then label=active and "请选择本轮规则" or "对方正在选择规则…" end
             if active and value.choice_balance then label=label.." · 金币 "..value.choice_balance end
         end
-        if value.actor<0 then label="等待对局动画…" end
+        if value.actor<0 then
+            label=value.skill_visual and "技能动画播放中" or value.skill_busy and "正在结算技能…" or "等待对局动画…"
+            if value.special_event and value.special_event.kind=="coin_result" then label="掷硬币结果" end
+        end
         if value.phase:find("ShuffleDrinks") then label="正在洗牌…" end
         if value.phase:find("Cheer") or value.phase:find("DrinkResult") or value.phase:find("SelectedGlassBoth") then
             label=require("settlement").label(value,session.seat)
@@ -312,6 +327,14 @@ function M.update(session,value,state,g,pc)
             local who=session.seat==2 and (session.players[value.cup_first+1]+1).."号" or value.cup_first==session.seat and "你" or "对方"
             info[#info+1]=who.."先选杯"
             if move and move.turn==value.turn then info[#info+1]="上一步 "..duel.describe(move,session) end
+        end
+    end
+    if connected and value and value.winner==nil then
+        if value.seconds then label=label..string.format("  ·  %d 秒",value.seconds) end
+        if hints and hints~="" then info={hints} end
+        if value.automatic then
+            local who=session.seat==2 and (session.players[value.automatic+1]+1).."号" or value.automatic==session.seat and "你" or "对方"
+            info={who.."操作超时，已自动处理"}
         end
     end
     local detail=table.concat(info,"  ·  ")
@@ -411,6 +434,7 @@ function M.update(session,value,state,g,pc)
     end
 end
 function M.reset()
+    M.cue=nil;M.cueText=nil;M.cueIcon=nil
     M.adminButton=nil;M.muted=false
     M.refocus=nil
     M.close()

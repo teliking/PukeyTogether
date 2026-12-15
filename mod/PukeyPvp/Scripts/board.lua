@@ -19,7 +19,7 @@ function M.resolve(records,id,revision,normalPick)
     for i,record in ipairs(records) do
         if record.cup_id==id then
             assert(not normalPick or record.selected_by<0,"这个酒杯已被选择，请选择剩余酒杯")
-            assert(record.selectable,"当前不能选择这个目标")
+            assert(record.on_board~=false and not record.hidden and record.selectable,"当前不能选择这个目标")
             return i
         end
     end

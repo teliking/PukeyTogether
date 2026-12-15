@@ -65,6 +65,7 @@ function M.recordPick(glass,seat,phase)
     if phase~=(seat==1 and "GA_MainGameState_SelectGlassPlayer_C" or "GA_MainGameState_SelectGlassBartender_C") then return end
     local key=glass:GetAddress()
     if M.pickOwners[key] then return end
+    M.lastPicker=seat-1
     M.pickOwners[key]=seat;M.picked[seat]=true;M.pickCounts[seat]=M.pickCounts[seat]+1
 end
 function M.ownerOf(glass,g)
@@ -104,7 +105,7 @@ function M.selectionsComplete()
 end
 function M.startRound(g)
     if M.resetTurn==g.CurrentTurn then return end
-    M.resetTurn=g.CurrentTurn
+    M.resetTurn=g.CurrentTurn;M.lastPicker=nil
     M.duel=nil;M.roundFirst=nil;M.roundGlasses=nil;M.roundTurn=nil
     g.bIsReverseGlassSelect=false
     M.picked={false,false};M.pickCounts={0,0};M.pickOwners={}
@@ -265,6 +266,9 @@ local function enable(logger)
         local current=context:get()
         local name=current:GetClass():GetFName():ToString()
         if name=="GA_MainGameState_DrawCard_C" or name=="GA_MainGameState_ChoiseSkillItem_C" or name=="GA_MainGameState_SelectTrickCard_C" then
+            if name=="GA_MainGameState_DrawCard_C" then
+                require("seat_effects").finishDraw(contexts.session,M.active,contexts.session.original)
+            end
             if name=="GA_MainGameState_SelectTrickCard_C" then
                 local tag={TagName=FName("Bacchus.SkillEffect.Drink.Skip.Player")}
                 local asc=game().MainGameDirector.AbilitySystem

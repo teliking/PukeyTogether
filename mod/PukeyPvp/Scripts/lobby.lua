@@ -18,7 +18,7 @@ local function state()
         local raw=f:read("*a");f:close()
         local ok,value=pcall(json.decode,raw)
         if ok and type(value)=="table" then
-            if value.protocol~=9 or value.game_session~=gameSession or os.time()-(value.updated_at or 0)>=5 then
+            if value.protocol~=10 or value.game_session~=gameSession or os.time()-(value.updated_at or 0)>=5 then
                 lastState=nil
                 return
             end
@@ -73,6 +73,11 @@ function M.info(title)
         data.member+1,data.owner and "房主" or "",role,#data.members,data.capacity,player(1),player(2),
         data.alcohol_limit,data.hand_limit,data.invite)
     text=text.."\n"..(data.wins_needed==1 and "一局定胜负" or "三局两胜").." · 交替出牌 · 每轮每人最多两张"
+    if data.arena==1 then
+        local queue={}
+        for _,id in ipairs(data.queue or {}) do queue[#queue+1]=(id+1).."号" end
+        text=text.."\n擂台赛 · 胜者留桌 · "..(#queue>0 and "候场 "..table.concat(queue,"、") or "等待挑战者")
+    end
     if data.series then text=text.." · "..table.concat(data.series.score,"∶") end
     room.message(title,text,"复制房间地址","返回",function(yes)
         if yes then
@@ -90,6 +95,7 @@ local function waitForRoom(title)
 end
 function M.start(logger,folder)
     log=logger;scripts=folder;bridge=scripts.."../bridge/";json=require("json")
+    require("records").init(bridge)
     local sessionFile=assert(io.open(bridge.."native-game-session.txt","wb"))
     sessionFile:write(gameSession);sessionFile:close()
     require("runtime").setup(log,request)

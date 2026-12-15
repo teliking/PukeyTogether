@@ -25,6 +25,18 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view["hand"],[])
         self.assertEqual(view["moves"],[dict(turn=1,actor=0,card=1)]*23)
 
+    def test_report_whitelist_strips_extra_fields(self):
+        from pukey_pvp.native_net import public_snapshot
+        row=dict(turn=0,first=1,plays=[[1,1]],drinks=[[120],[]],counts=[1,0],
+                 start=[3,2],final=[5,2],target="secret")
+        report=dict(cards=[0,1],cups=[1,0],auto=[0,0],rounds=[row],hand=["secret"])
+        result=public_snapshot(dict(report=report,seconds=18))
+        self.assertNotIn("secret",str(result))
+        self.assertEqual(result["report"]["rounds"][0]["drinks"],[[120],[]])
+        self.assertEqual(result["seconds"],18)
+        row["plays"]=[[1,dict(target="secret")]]
+        with self.assertRaises(ValueError):public_snapshot(dict(report=report))
+
     async def asyncSetUp(self):
         self.temp=tempfile.TemporaryDirectory();root=Path(self.temp.name)
         self.host=Agent(root/"host");self.guest=Agent(root/"guest")
@@ -378,6 +390,58 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
         await self.start_game()
         self.assertEqual(self.host.room["series"]["score"],[0,0])
         self.assertEqual(self.host.room["series"]["game"],1)
+
+    async def test_arena_rotates_after_series_and_requires_new_ready(self):
+        await self.connect()
+        spectators=[]
+        for name in ("alice","bob"):
+            viewer=Agent(Path(self.temp.name)/name)
+            self.addAsyncCleanup(viewer.leave)
+            await viewer.join(self.invite)
+            await self.until(lambda:viewer.room is not None)
+            spectators.append(viewer)
+        with self.assertRaises(ValueError):await self.host.configure(dict(arena=True))
+        await self.host.configure(dict(arena=1))
+        rev=self.host.room["revision"]
+        await self.until(lambda:self.guest.room["revision"]==rev)
+        await self.start_game()
+        await self.finish_game(-1)
+        self.assertEqual(self.host.players,[0,1])
+        await self.start_game()
+        await self.finish_game(0)
+        self.assertEqual(self.host.players,[0,1])
+        await self.start_game()
+        await self.host.command(dict(type="match_finished",winner=0))
+        await self.until(lambda:all(s.room["phase"]=="finished" for s in spectators+[self.guest]))
+        self.assertEqual(self.host.players,[0,2])
+        self.assertEqual(self.host.room["queue"],[3,1])
+        self.assertEqual(self.guest.room["seat"],2)
+        self.assertEqual(spectators[0].room["seat"],1)
+        self.assertNotIn("series",self.host.room)
+        self.assertEqual(self.host.room["ready"],[False,False])
+        with self.assertRaises(ValueError):await self.host.member_input(2,dict(type="ready",revision=rev))
+        await self.host.command(dict(type="ready"))
+        await spectators[0].command(dict(type="ready"))
+        await self.until(lambda:self.host.room["phase"]=="initializing")
+        self.assertEqual(self.host.room["series"]["score"],[0,0])
+
+    async def test_reconnect_at_verdict_preserves_result_without_hand(self):
+        await self.connect()
+        await self.start_game()
+        rid=self.host.room["id"]
+        await self.guest.leave()
+        await self.until(lambda:not self.host.room["connected"][1])
+        snapshot=dict(room_id=rid,winner=1,phase="finished",turn=5,hand=[1],coins=300,
+                      report=dict(cards=[2,3],cups=[3,4],auto=[0,1],rounds=[]))
+        await self.host.command(dict(type="snapshot",snapshot=snapshot))
+        await self.host.command(dict(type="match_finished",winner=1))
+        await self.connect()
+        verdict=self.guest.room["verdict"]
+        self.assertEqual(verdict["report"],snapshot["report"])
+        self.assertNotIn("hand",verdict)
+        self.assertNotIn("coins",verdict)
+        await self.start_game()
+        self.assertNotIn("verdict",self.guest.room)
 
     async def test_series_changes_and_abort(self):
         await self.connect()

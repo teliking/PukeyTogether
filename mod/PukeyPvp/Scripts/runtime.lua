@@ -10,6 +10,8 @@ local offer=require("drink_offer")
 local choices=require("choices")
 local draw=require("draw")
 local interaction=require("interaction")
+local deadline=require("deadline")
+local records=require("records")
 local collectBoard
 local log,send
 local handPath="/Game/Bacchus/Art/UI/MainGame/BeforeStart/WB_MainGame_BeforeStart_V2.WB_MainGame_BeforeStart_V2_C"
@@ -57,21 +59,33 @@ local function fits(g,item,seat)
     end
     return turns.cardFits(id,seat,count)
 end
-local function usable(g,item,seat)
-    local d=turns.duel
-    if duel.locked(d) then return false end
-    return g:CanUseTrick(item,{}) and fits(g,item,seat)
+-- EBCS_TrickUseDenyReason in the supported game build.
+local denied={"无效手牌","不可主动使用","醉酒度不足","本轮规则限制","牌型受限","金币不足","封印","没有合适的目标杯"}
+local function reason(g,item,seat)
+    local id=item.SkillItemID
+    if item.bIsSealed then return "封印" end
+    if not item.bCanSelect then return "被动" end
+    if duel.locked(turns.duel) then return "技能结算中" end
+    if not fits(g,item,seat) then return "杯数或饮用次数冲突" end
+    local result={}
+    if not g:CanUseTrick(item,result) then
+        return denied[result.OutReason] or "未满足使用条件"
+    end
 end
 function M.handCounts(g,value)
     local total,available,sealed=0,0,0
     local guest=M.session.seat==1
     local cards=guest and value.hand or contexts.array(contexts.session.original.CurrentSkillItems)
-    for _,item in ipairs(cards) do
+    local hints={}
+    for i,item in ipairs(cards) do
         total=total+1
-        if (guest and item.sealed) or (not guest and item.bIsSealed) then sealed=sealed+1
-        elseif (guest and item.can_use) or (not guest and usable(g,item,1)) then available=available+1 end
+        local why
+        if guest then why=item.reason else why=reason(g,item,1) end
+        if why=="封印" then sealed=sealed+1 end
+        if not why then available=available+1
+        elseif #hints<3 then hints[#hints+1]=i.."号"..why end
     end
-    return total,available,sealed
+    return total,available,sealed,table.concat(hints,"  ")
 end
 local function findCard(g,index)
     local items=contexts.array(contexts.session.original.CurrentSkillItems)
@@ -123,7 +137,9 @@ local function applyAction(event)
         assert(turns.active==event.seat+1,"手牌上下文不一致")
         assert(interaction.handVisible(M.hostView,event.seat) and not M.hostView.discard,"请等待出牌阶段")
         local item=contexts.array(contexts.session.original.CurrentSkillItems)[a.card+1]
-        assert(valid(item) and usable(g,item,event.seat+1),"这张手牌当前不可用")
+        assert(valid(item),"手牌已经变化")
+        local why=reason(g,item,event.seat+1)
+        assert(not why,why)
         local card=findCard(g,a.card)
         if turns.duel then turns.duel.submittedUntil=os.clock()+1.5 end
         card:Pressed()
@@ -192,6 +208,11 @@ local function showResult(winner)
     if winner<0 then
         againLabel="准备加时"
         summary=summary.."\n加时赛 · 距上限 1 点，禁用手牌"
+    end
+    if value.report then
+        local ok,err=pcall(records.save,M.session,value)
+        if not ok then log("Battle history unavailable: "..tostring(err)) end
+        summary=summary.."\n"..records.summary(value.report,M.session.seat)
     end
     if M.session.party or M.session.seat==2 then
         require("room").message(nil,summary,"返回房间","离开房间",function(stay)
@@ -272,6 +293,8 @@ function M.begin(roomId,seat,firstPlayer)
         for _,field in ipairs({"bHasSeenFirstPlayHelp","bHasSeenLevelHelp","bHasSeenFamTrickHelp","bHasSeenDrinkDeckHelp","bHasSeenFamRuleSuggest"}) do progress.SaveData[field]=true end
     end
     M.session={roomId=roomId,seat=seat,firstPlayer=firstPlayer or (verified.room and verified.room.first_player) or 0,loadingAt=os.time(),initialized=false}
+    M.session.timer={}
+    M.session.report=records.new()
     M.session.series=room.series
     M.session.winsNeeded=room.wins_needed
     M.session.member=room.member
@@ -328,8 +351,10 @@ local function hostSnapshot(g)
     local other=turns.active==1 and s.original or s.seats[1]
     local cards={}
     for i,item in ipairs(contexts.array(own.CurrentSkillItems)) do
-        cards[i]={id=item.SkillItemID,sealed=item.bIsSealed,face_down=item.bIsFaceDown,rank=own:GetSkillRank(item.SkillItemID),
-            remaining=item.bAutoRemove and item.AutoRemoveRemainTurn or nil,can_use=turns.active==2 and usable(g,item,2) or false}
+        local why
+        if turns.active==2 then why=reason(g,item,2) end
+        cards[i]={reason=why,id=item.SkillItemID,sealed=item.bIsSealed,face_down=item.bIsFaceDown,rank=own:GetSkillRank(item.SkillItemID),
+            remaining=item.bAutoRemove and item.AutoRemoveRemainTurn or nil,can_use=turns.active==2 and not why}
     end
     local glasses=collectBoard(g)
     local localStatus=turns.active==2 and g.Player.DrinkerStatus or g.Bartender.DrinkerStatus
@@ -426,7 +451,13 @@ local function guestView(value)
         if target.AlcoholMax~=source.limit then target:SetAlcoholMax(source.limit) end
         if target.AlcoholCurrent~=source.alcohol then target:SetCurrentAlcohol(source.alcohol,false) end
     end
-    local handKey=json.encode(value.hand)
+    -- A restriction or coin balance can change without a new card. Rebuilding
+    -- an identical native hand here would reset hover and discard selection.
+    local layout={}
+    for i,card in ipairs(value.hand) do
+        layout[i]={id=card.id,sealed=card.sealed,face_down=card.face_down,rank=card.rank,remaining=card.remaining}
+    end
+    local handKey=json.encode(layout)
     if handKey~=M.handKey then
         local items={}
         for i,card in ipairs(value.hand) do
@@ -606,7 +637,13 @@ function M.tick(state)
         end
         local view=M.session.seat==0 and g.MainGameDirector.HandCardsWidget or M.hand
         if valid(view) then view:SetIsEnabled(online and not hud.opened) end
+        if state.room and state.room.phase=="finished" and state.room.verdict and not M.resultShown
+            and M.session.seat~=0 and state.room.verdict.room_id==M.session.roomId then
+            M.snapshot=state.room.verdict
+            showResult(M.snapshot.winner)
+        end
         if not online then
+            deadline.pause(M.session.timer)
             if not M.disconnected and not M.resultShown then
                 hud.close()
                 M.session.promptAfter=os.clock()+3
@@ -715,9 +752,31 @@ function M.tick(state)
             end
         end
         M.hostView=projection
+        records.capture(M.session.report,projection)
+        projection.last_picker=turns.lastPicker
+        projection.picks=turns.pickCounts[1]+turns.pickCounts[2]
+        local timer=M.session.timer
+        local now=os.clock()
+        local action=deadline.step(timer,projection,now,projection.discard and #contexts.array(contexts.session.original.CurrentSkillItems) or 0)
+        if action then
+            action.room_id=M.session.roomId;action.turn=M.sequence;action.id="timeout-"..tostring(now)
+            local ok,err=pcall(applyAction,{seat=projection.actor,action=action})
+            if ok then
+                if timer.counted~=timer.key then
+                    timer.counted=timer.key
+                    local totals=M.session.report.auto
+                    totals[projection.actor+1]=totals[projection.actor+1]+1
+                end
+                timer.notice=projection.actor;timer.untilTime=now+3
+                log("Timeout seat="..projection.actor.." action="..action.kind)
+                return
+            end
+            log("Timeout pending: "..tostring(err))
+        end
+        if now<(timer.untilTime or 0) then projection.automatic=timer.notice end
         send({type="snapshot",snapshot=projection})
-        if M.result~=nil and not M.resultSent then
-            M.resultSent=true;send({type="match_finished",winner=M.result,room_id=M.session.roomId});showResult(M.result)
+        if M.result~=nil and (not M.resultSent or now-M.resultSent>2) then
+            M.resultSent=now;send({type="match_finished",winner=M.result,room_id=M.session.roomId});showResult(M.result)
         end
         local hand=g.MainGameDirector.HandCardsWidget
         if valid(hand) then
@@ -739,6 +798,7 @@ function M.setup(logger,request)
     end)
     require("events").setup(function(details) command("event",nil,details) end)
     LoopInGameThreadWithDelay(16,function()
+        if hud.cue then require("table_cues").tick(hud) end
         if not M.session or M.session.seat==0 then return end
         for address,entry in pairs(M.cupTargets or {}) do
             if not valid(entry.actor) then M.cupTargets[address]=nil
@@ -806,6 +866,8 @@ function M.setup(logger,request)
                 require("seat_effects").beforeDrinks(M.session,g.CurrentTurn,contexts.array(guest.CurrentSkillItems))
                 require("rules").prepareSettlement(g,turns.roundGlasses)
                 settlement.begin(g,turns.pickCounts)
+                require("seat_effects").prepareKiss(contexts.session,g.CurrentTurn,turns.history,
+                    {g.Player.DrinkerStatus,g.Bartender.DrinkerStatus},turns.pickCounts,{contexts.session.original,guest})
             elseif M.phase=="GA_MainGameState_DrawCard_C" and turns.active==1 then
                 local guest=contexts.session.seats[2]
                 require("seat_effects").beforeDraw(M.session,guest,contexts.array(guest.CurrentSkillItems))
@@ -829,6 +891,22 @@ function M.setup(logger,request)
             end
         end
     end)
+    local function applyDrink(context,before)
+        if not M.session or M.session.seat~=0 or not contexts.session or not contexts.session.kiss then return end
+        local g=world()
+        if not g then return end
+        local statuses={g.Player.DrinkerStatus,g.Bartender.DrinkerStatus}
+        for seat,status in ipairs(statuses) do
+            if status:GetAddress()==context:get():GetAddress() then
+                if before then require("seat_effects").beforeDrink(contexts.session,seat,status);break end
+                local shift=require("seat_effects").afterDrink(contexts.session,seat,statuses)
+                if shift then log("Settled alcohol transfer to seat 1: "..shift) end
+                break
+            end
+        end
+    end
+    RegisterHook("/Script/Bacchus.BCS_DrinkerStatusComponent:Drink",
+        function(context) applyDrink(context,true) end,function(context) applyDrink(context,false) end)
     RegisterCustomEvent("Show Result Fam",function(context)
         if M.session and M.session.seat==0 then settlement.reveal(context:get(),"guest") end
     end)

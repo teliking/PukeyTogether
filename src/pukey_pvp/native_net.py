@@ -17,7 +17,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-PROTOCOL=9
+PROTOCOL=10
 GAME_HASH="aae6cb98ba6a8cc109ca9708174995a997b34c9e2d7ad2c29d2068f2975ae1b7"
 LIMIT=65536
 
@@ -77,12 +77,42 @@ def local_address():
     return "127.0.0.1"
 
 
+def public_report(report):
+    """Only completed public plays, revealed drink IDs and numeric scores."""
+    def number(n):
+        if type(n) is not int:
+            raise ValueError("无效的战报数值")
+        return n
+
+    def pair(items):
+        if not isinstance(items,list) or len(items)!=2:
+            raise ValueError("无效的战报座位")
+        return list(map(number,items))
+
+    if not isinstance(report,dict) or not isinstance(report.get("rounds"),list):
+        raise ValueError("无效的战报")
+    result={k:pair(report.get(k)) for k in ("cards","cups","auto")}
+    result["rounds"]=[]
+    for row in report["rounds"][-16:]:
+        if (not isinstance(row,dict) or not isinstance(row.get("plays"),list)
+                or not isinstance(row.get("drinks"),list) or len(row["drinks"])!=2
+                or not all(isinstance(x,list) for x in row["drinks"])):
+            raise ValueError("无效的回合记录")
+        clean={k:pair(row.get(k)) for k in ("start","final","counts")}
+        clean.update(turn=number(row.get("turn")),first=number(row.get("first")),
+                     plays=[pair(p) for p in row["plays"][:4]],
+                     drinks=[list(map(number,x[:2])) for x in row["drinks"]])
+        result["rounds"].append(clean)
+    return result
+
+
 def public_snapshot(value):
     # Only the public table goes to spectators, including a spectating room owner.
     keys=("room_id","sequence","turn","native_phase","phase","actor","winner","settlement",
           "drink_offer","first_player","cup_first","card_uses","passes","reverse","board_revision","rules","normal_pick",
-          "you","opponent","camera","limit","discard","skill_busy")
+          "you","opponent","camera","limit","discard","skill_busy","seconds","automatic","picks","last_picker")
     result={k:value[k] for k in keys if k in value}
+    if "report" in value:result["report"]=public_report(value["report"])
     result.update(hand=[],coins=0,discard_selected=[],discard_required=0,selecting=False,
                   can_cancel=False,glasses=[],watching=True)
     # Rebuild public moves so that private targets cannot enter the replay.
@@ -91,7 +121,7 @@ def public_snapshot(value):
         result["moves"]=[{key:m[key] for key in ("turn","actor","card")}
             for m in moves[-24:] if isinstance(m,dict) and type(m.get("turn")) is int
             and m["turn"]>=0 and type(m.get("actor")) is int and m["actor"] in (0,1)
-            and type(m.get("card")) is int and m["card"] in (0,1,2,3,4,5,6,7,8,10)]
+            and type(m.get("card")) is int and m["card"] in range(11)]
     event=value.get("special_event")
     if isinstance(event,dict) and (value.get("drink_offer") or event.get("proposals") or event.get("kind") in ("coin","coin_result")):
         result["special_event"]=event
@@ -200,6 +230,12 @@ class Agent:
         online = set(self.online())
         room.update(owner_id=self.owner_id,member=self.owner_id,owner=True,muted=False)
         room.setdefault("wins_needed",2)
+        room.setdefault("arena",0)
+        # Persist the waiting order through moderator transfer. Rejoining
+        # spectators go to the back, and players never queue for themselves.
+        waiting = [i for i in self.identities if i in online and i not in self.players]
+        queue = [i for i in room.get("queue",[]) if i in waiting]
+        room["queue"] = queue + [i for i in waiting if i not in queue]
         if room.get("players")!=self.players:
             room.pop("series",None)
         room["players"] = list(self.players)
@@ -480,7 +516,7 @@ class Agent:
     async def configure(self,data):
         if not self.server or not self.room or self.room["phase"] not in ("lobby","finished"):
             raise ValueError("仅房主可在开局前设置房间")
-        options={"wins_needed":(1,2),"capacity":range(2,9),"alcohol_limit":(15,19,25,30),"hand_limit":(3,4,5,6)}
+        options={"arena":(0,1),"wins_needed":(1,2),"capacity":range(2,9),"alcohol_limit":(15,19,25,30),"hand_limit":(3,4,5,6)}
         changes={}
         for field,allowed in options.items():
             if field in data:
@@ -541,6 +577,8 @@ class Agent:
             if self.room["phase"]!="playing" or not isinstance(snapshot,dict) or len(frame(snapshot))>32768:
                 raise ValueError("对局状态无效")
             if snapshot.get("room_id",self.room["id"])!=self.room["id"]:raise ValueError("状态属于上一局对战")
+            if "report" in snapshot:
+                snapshot=dict(snapshot,report=public_report(snapshot["report"]))
             self.last_snapshot=snapshot
             await asyncio.gather(*(self.deliver_snapshot(i,snapshot) for i in self.online()))
         elif kind=="match_finished" and seat==0 and self.room["phase"]=="playing":
@@ -555,6 +593,17 @@ class Agent:
                 if series["score"][winner]>=self.room["wins_needed"]:
                     series["champion"]=winner
             self.room.update(phase="finished",winner=winner,ready=[False,False])
+            # Result delivery must survive a socket closing between the last
+            # frame and the verdict. Never put a seat's hand in room state.
+            final=self.last_snapshot
+            if final and final.get("winner")==winner and final.get("room_id")==self.room["id"]:
+                self.room["verdict"]={k:final[k] for k in
+                    ("room_id","winner","turn","phase","you","opponent","report") if k in final}
+            if self.room["arena"] and "champion" in series and self.room["queue"] and all(self.room["connected"]):
+                losing_seat=1-winner
+                self.players[losing_seat]=self.room["queue"][0]
+                self.room["revision"]+=1
+                self.update_roster()
             self.last_snapshot=None
             self.event("finished",winner=winner)
             await self.publish()
@@ -631,6 +680,7 @@ class Agent:
         if self.room["phase"]=="finished":
             self.room["id"]=uuid.uuid4().hex
             self.room.pop("winner",None)
+            self.room.pop("verdict",None)
         self.last_snapshot=None
         self.chat=[];self.chat_last={}
         series=self.room.get("series")
