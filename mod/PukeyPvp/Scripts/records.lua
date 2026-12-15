@@ -6,7 +6,7 @@ local drinks={"味美思","龙舌兰","水","生命之水","苦艾酒","蜂蜜�
 function M.new()
     return {cards={0,0},cups={0,0},auto={0,0},rounds={}}
 end
-function M.capture(r,v)
+function M.capture(r,v,plays)
     local rows=r.rounds
     local row=rows[#rows]
     if not row or row.turn~=v.turn then
@@ -16,7 +16,7 @@ function M.capture(r,v)
     end
     row.first=v.cup_first
     local n=0
-    for _,move in ipairs(v.moves or {}) do
+    for _,move in ipairs(plays or v.moves or {}) do
         if move.turn==v.turn and move.card>0 then
             n=n+1
             if not row.plays[n] then

@@ -115,6 +115,7 @@ function M.startRound(g)
 end
 local function enterHand(g,seat)
     M.switch(seat)
+    require("match_rules").filter(contexts.session,contexts.session.original)
     if seat==2 and not M.overtime then
         local ok,err=pcall(require("rules").applyGuestHand,g)
         if not ok then log("Guest hand rule failed: "..tostring(err)) end
@@ -140,7 +141,8 @@ function M.onAbility(object)
                 s.original.CurrentSkillItems={}
                 s.seats[2].CurrentSkillItems={}
             end
-            M.duel=duel.new(M.firstPlayer,g.CurrentTurn,M.history)
+            local config=contexts.session.config
+            M.duel=duel.new(M.firstPlayer,g.CurrentTurn,M.history,config and config.play_limit)
             enterHand(g,M.duel.seat)
         end
     end

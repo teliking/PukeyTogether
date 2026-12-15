@@ -18,7 +18,7 @@ local function state()
         local raw=f:read("*a");f:close()
         local ok,value=pcall(json.decode,raw)
         if ok and type(value)=="table" then
-            if value.protocol~=10 or value.game_session~=gameSession or os.time()-(value.updated_at or 0)>=5 then
+            if value.protocol~=11 or value.game_session~=gameSession or os.time()-(value.updated_at or 0)>=5 then
                 lastState=nil
                 return
             end
@@ -72,11 +72,11 @@ function M.info(title)
     local text=string.format("你是 %d 号%s · %s   房间 %d / %d\n%s 对 %s\n酒量上限 %d    基础手牌上限 %d\n%s",
         data.member+1,data.owner and "房主" or "",role,#data.members,data.capacity,player(1),player(2),
         data.alcohol_limit,data.hand_limit,data.invite)
-    text=text.."\n"..(data.wins_needed==1 and "一局定胜负" or "三局两胜").." · 交替出牌 · 每轮每人最多两张"
-    if data.arena==1 then
+    text=text.."\n"..require("settings").summary(data)
+    if data.arena>0 then
         local queue={}
         for _,id in ipairs(data.queue or {}) do queue[#queue+1]=(id+1).."号" end
-        text=text.."\n擂台赛 · 胜者留桌 · "..(#queue>0 and "候场 "..table.concat(queue,"、") or "等待挑战者")
+        text=text.."\n擂台赛 · "..require("settings").arenas[data.arena+1].." · "..(#queue>0 and "候场 "..table.concat(queue,"、") or "等待挑战者")
     end
     if data.series then text=text.." · "..table.concat(data.series.score,"∶") end
     room.message(title,text,"复制房间地址","返回",function(yes)
@@ -96,6 +96,7 @@ end
 function M.start(logger,folder)
     log=logger;scripts=folder;bridge=scripts.."../bridge/";json=require("json")
     require("records").init(bridge)
+    require("settings").init(bridge)
     local sessionFile=assert(io.open(bridge.."native-game-session.txt","wb"))
     sessionFile:write(gameSession);sessionFile:close()
     require("runtime").setup(log,request)
@@ -111,6 +112,15 @@ function M.start(logger,folder)
             change.request_id=gameSession.."-settings-"..(counter+1)
             settingsRequest={id=change.request_id,done=done,deadline=os.time()+5}
             request(change)
+        end,
+        version=function(title)
+            local id=gameSession.."-version-"..(counter+1)
+            M.check={id=id,title=title}
+            request({type="version",request_id=id})
+            room.message(title,"正在查询 GitHub 上的公开版本…","返回","关闭",function(back)
+                M.check=nil
+                if back then room.open(title) end
+            end)
         end,
         host=function(title)
             request({type="host"});waitForRoom(title)
@@ -184,6 +194,10 @@ function M.start(logger,folder)
                         if event.event=="kicked" and not value.room then
                             pending=0;returning=nil;settingsRequest=nil;notice="你已被房主移出本房间。"
                             room.close();runtime.stop()
+                        end
+                        if M.check and event.event=="version" and event.request_id==M.check.id then
+                            local title=M.check.title;M.check=nil
+                            room.message(title,event.message,"返回","关闭",function(back) if back then room.open(title) end end)
                         end
                         if settingsRequest and event.request_id==settingsRequest.id then
                             local pendingSettings=settingsRequest

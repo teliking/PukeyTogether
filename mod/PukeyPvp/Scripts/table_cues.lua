@@ -8,6 +8,16 @@ function M.observe(s,v)
     if not r then return end
     local last=s.last
     s.last={cards=r.cards[1]+r.cards[2],turn=v.turn,picks=v.picks or 0,winner=v.winner}
+    if v.glasses and not v.settlement then
+        local active,amp=0,0
+        for _,cup in ipairs(v.glasses) do
+            if cup.on_board and not cup.hidden then
+                active=active+1
+                amp=amp+(cup.multiplier or 1)
+            end
+        end
+        s.last.active=active;s.last.amp=amp
+    end
     if not last then return end
     if v.winner~=nil then return end
     local moves=v.moves or {}
@@ -21,6 +31,11 @@ function M.observe(s,v)
             local who=s.seat==2 and (s.players[actor+1]+1).."号" or "对方"
             return who.." · 已选杯",actor
         end
+    end
+    if last.turn==v.turn and not v.normal_pick and v.phase and v.phase:find("SelectTrickCard")
+       and last.active and s.last.active then
+        if s.last.active<last.active then return "酒杯碎裂",1 end
+        if s.last.active==last.active and s.last.amp~=last.amp then return "酒杯倍率变化",1 end
     end
     if v.settlement and v.settlement.drinking and s.cheerTurn~=v.turn then
         s.cheerTurn=v.turn
@@ -56,13 +71,13 @@ function M.tick(h)
     end
     local fly=math.max(0,1-4*t)^2
     local fade=math.min(1,(1-t)*4)
-    local x=cue.direction*(265+180*fly)
-    local y=-65*fly+10*t
+    local x=cue.direction*(265+(cue.card and -220 or 110)*fly)
+    local y=-145*fly+14*t+18*math.sin(math.pi*math.min(1,4*t))
     h.cueText:SetRenderTranslation({X=x,Y=y})
     h.cueText:SetRenderOpacity(fade)
     if cue.card then
         local scale=1-.5*fly+.08*math.sin(math.pi*t)
-        h.cueIcon:SetRenderScale({X=scale,Y=scale})
+        h.cueIcon:SetRenderScale({X=scale*(.1+.9*math.abs(math.cos(fly*math.pi))),Y=scale})
         h.cueIcon:SetRenderTransformAngle(cue.direction*(6+20*fly))
         h.cueIcon:SetRenderTranslation({X=x,Y=y})
         h.cueIcon:SetRenderOpacity(fade)

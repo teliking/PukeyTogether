@@ -173,6 +173,7 @@ local function options(title,entries)
         end
     end)
 end
+M.options=options
 local function name(id)
     if not id or id<0 then return "待加入" end
     local data=actions.data()
@@ -216,13 +217,6 @@ local function choose(title,first)
     end
     paged(title,entries,first and choose or settings)
 end
-local function limits(title,field,label,values)
-    local entries={}
-    for _,value in ipairs(values) do
-        entries[#entries+1]={label.." "..value,function() configure(title,{[field]=value}) end}
-    end
-    paged(title,entries,settings)
-end
 local function contenders(title)
     local data=actions.data()
     if not data then return end
@@ -235,22 +229,7 @@ end
 settings=function(title)
     local data=actions.data()
     if not data or not data.owner then return end
-    local capacities={}
-    for i=math.max(2,#data.members),8 do capacities[#capacities+1]=i end
-    options(title,{
-        {"选人 · "..pair(data),contenders},
-        {"擂台赛 · "..(data.arena==1 and "胜者留桌" or "关"),function()
-            configure(title,{arena=data.arena==1 and 0 or 1})
-        end},
-        {"人数上限 "..data.capacity,function() limits(title,"capacity","人数上限",capacities) end},
-        {"酒量上限 "..data.alcohol_limit,function() limits(title,"alcohol_limit","酒量上限",{15,19,25,30}) end},
-        {"基础手牌上限 "..data.hand_limit,function() limits(title,"hand_limit","基础手牌上限",{3,4,5,6}) end},
-        {"赛制 · "..(data.wins_needed==1 and "一局定胜负" or "三局两胜"),function()
-            options(title,{{"三局两胜",function() configure(title,{wins_needed=2}) end},
-                {"一局定胜负",function() configure(title,{wins_needed=1}) end},{"返回",settings}})
-        end},
-        {"返回",M.open}
-    })
+    require("settings").show(title,data,options,paged,configure,settings,M.open,contenders,pair(data))
 end
 local function busyRoom(data)
     return data and (data.phase=="playing" or data.phase=="initializing")
@@ -383,7 +362,7 @@ end
 function M.open(title)
     local data=actions.data()
     if not data then
-        options(title,{{"创建房间",actions.host},{"加入服务器",actions.direct},{"剪贴板加入房间",actions.join},{"本地战绩",history},{"返回"}})
+        options(title,{{"创建房间",actions.host},{"加入服务器",actions.direct},{"剪贴板加入房间",actions.join},{"本地战绩",history},{"检查更新",actions.version},{"返回"}})
         return
     end
     local entries={}

@@ -8,6 +8,13 @@ function M.clear()
     if valid(M.view) then M.view:RemoveFromParent() end
     M.view=nil;M.key=nil
 end
+function M.skip()
+    for _,view in ipairs(FindAllOf("BCS_RunSkillWidget") or {}) do
+        if view:IsInViewport() and valid(view.SkipButton) and view.SkipButton:GetIsEnabled() then
+            view.SkipButton:RequestSkip(FName("PvpBoth"))
+        end
+    end
+end
 function M.capture(seat,phase)
     local during=phase:find("SelectTrickCard") or phase:find("ChoiseSkillItem")
     local result

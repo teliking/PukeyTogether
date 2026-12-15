@@ -10,6 +10,27 @@ class ExperienceTests(unittest.TestCase):
         self.lua.globals().scripts=(Path(__file__).resolve().parents[1]/"mod/PukeyPvp/Scripts").as_posix()
         self.lua.execute('package.path=scripts.."/?.lua;"..package.path')
 
+    def test_room_rules_timers_hands_and_long_turns(self):
+        self.lua.execute("""
+            local m=require("match_rules")
+            local config={ban_mask=1022,starting_cards=8,fair=1}
+            for _,card in ipairs(m.deal(config,math.random)) do assert(card==1) end
+            config.ban_mask=1023
+            assert(#m.deal(config,math.random)==0)
+            assert(m.restricted(config,14) and not m.restricted(config,15))
+            local timer={pick_time=10,card_time=0}
+            local d=require("deadline")
+            local v={phase="SelectTrickCard",actor=0,sequence=1,turn=0}
+            assert(not d.step(timer,v,100) and not v.seconds)
+            v.normal_pick=true;v.glasses={{on_board=true,selectable=true,selected_by=-1}}
+            d.step(timer,v,120)
+            assert(v.seconds==10)
+            local duel=require("duel")
+            local round=duel.new(0,0,{},0)
+            for i=1,30 do duel.commit(round,1);duel.finish(round) end
+            assert(#round.plays==30 and not round.done and #round.history==24)
+        """)
+
     def test_timeout_freezes_for_clips_disconnect_and_cancel(self):
         self.lua.execute("""
             local d=require("deadline")

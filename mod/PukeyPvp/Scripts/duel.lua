@@ -3,8 +3,8 @@ local M={}
 function M.first(opening,turn,reverse)
     return (opening+turn+(reverse and 1 or 0))%2
 end
-function M.new(opening,turn,history)
-    return {history=history or {},turn=turn,seat=2-M.first(opening,turn),used={0,0},passes=0,closed={false,false}}
+function M.new(opening,turn,history,limit)
+    return {limit=limit or 2,plays={},history=history or {},turn=turn,seat=2-M.first(opening,turn),used={0,0},passes=0,closed={false,false}}
 end
 -- NotifyTrickUsed can fire before a target is confirmed. Don't advance until
 -- the skill, cancellation window and all its native sub-events have closed.
@@ -26,8 +26,9 @@ function M.finish(d)
     d.history[#d.history+1]={turn=d.turn,actor=seat-1,card=id or 0}
     if #d.history>24 then table.remove(d.history,1) end
     if id then
+        d.plays[#d.plays+1]=d.history[#d.history]
         d.used[seat]=d.used[seat]+1
-        d.closed[seat]=d.used[seat]>=2 or id==2 or id==5 or id==6 or id==9
+        d.closed[seat]=(d.limit>0 and d.used[seat]>=d.limit) or id==2 or id==5 or id==6 or id==9
         d.passes=0
     else
         d.passes=d.passes+1

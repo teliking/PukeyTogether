@@ -174,6 +174,29 @@ local function ensure(pc)
     menu.bind(M.cancelButton,function()
         if M.session and M.session.seat==2 then require("runtime").leaveWatch() else M.cancelTrick() end
     end)
+    M.matchButton=widgets():Create(pc,template.YesButton:GetClass(),pc)
+    menu.style(M.matchButton,template.YesButton,"对局操作")
+    local slot=place(canvas,M.matchButton,24,-80,190,44,0)
+    slot:SetAnchors({Minimum={X=0,Y=1},Maximum={X=0,Y=1}})
+    slot:SetAlignment({X=0,Y=1})
+    menu.bind(M.matchButton,function()
+        local s=M.session
+        local room=require("room")
+        if not s or s.seat==2 or M.offline or M.opened or room.focus() then return end
+        local function request(op)
+            if M.session==s then send({type="control",op=op,room_id=s.roomId}) end
+        end
+        local mine=s.seat+1
+        room.options(nil,{
+            {s.paused and "继续对局" or s.pauseVotes[mine] and "撤回暂停" or s.pauseVotes[3-mine] and "同意暂停" or "申请暂停",
+                function() request(s.paused and "resume" or "pause") end},
+            {s.skipVotes[mine] and "取消跳过技能动画" or "同意跳过技能动画",function() request("skip") end},
+            {"认输",function()
+                room.message(nil,"确定认输吗？本局对方获胜。","确认认输","取消",function(yes)
+                    if yes then request("surrender") end
+                end)
+            end},{"返回"}})
+    end)
     M.adminButton=widgets():Create(pc,template.YesButton:GetClass(),pc)
     menu.style(M.adminButton,template.YesButton,"房主管理")
     local adminSlot=place(canvas,M.adminButton,24,-24,190,44,0)
@@ -250,6 +273,9 @@ function M.update(session,value,state,g,pc)
     require("dialogue_skip").tick(pc)
     local connected=state.room and state.room.connected[1] and state.room.connected[2]
     M.offline=not connected
+    if M.matchButton and valid(M.matchButton) then
+        M.matchButton:SetVisibility(connected and session.seat<2 and not M.opened and not (value and value.winner~=nil) and 0 or 1)
+    end
     local cancel=connected and session.seat==1 and value and value.can_cancel and not M.opened
     local watching=session.seat==2 and not session.owner and connected and not M.opened and value and value.winner==nil
     if watching then M.cancelButton:SetText(FText("退出观战")) end
@@ -258,6 +284,7 @@ function M.update(session,value,state,g,pc)
     if not M.started then M.started=os.clock() end
     local label,hints
     if not connected then label="对方已断线，等待重新连接…"
+    elseif session.paused then label="双方已暂停 · 对局操作可继续"
     elseif session.seat==2 then label=observerLabel(session,value)
     elseif value and value.winner~=nil then
         label=M.resultLabel(session,value.winner,state.room)
@@ -289,7 +316,8 @@ function M.update(session,value,state,g,pc)
             if active then
                 local used=value.card_uses and value.card_uses[session.seat+1] or 0
                 local hint=value.passes==1 and "对决进入选杯" or "对决跳过"
-                label=string.format("已出 %d/2 · %s · %s",used,label,hint)
+                local limit=session.config and session.config.play_limit or 2
+                label=string.format("已出 %d/%s · %s · %s",used,limit==0 and "不限" or tostring(limit),label,hint)
             else label="对方正在出牌" end
         end
         if value.phase:find("DrawCard") and not value.discard then label=active and "你正在抽牌" or "对方正在抽牌" end
@@ -317,7 +345,7 @@ function M.update(session,value,state,g,pc)
     local moves=value and value.moves or {}
     local move=moves[#moves]
     if connected and value and value.winner==nil and not value.settlement and not value.special_event then
-        if session.series and session.winsNeeded==2 then
+        if session.series and session.winsNeeded>1 then
             local s=session.series
             local left=session.seat==1 and 2 or 1
             info[#info+1]=string.format("第%d局 %d∶%d",s.game,s.score[left],s.score[3-left])
@@ -336,6 +364,14 @@ function M.update(session,value,state,g,pc)
             local who=session.seat==2 and (session.players[value.automatic+1]+1).."号" or value.automatic==session.seat and "你" or "对方"
             info={who.."操作超时，已自动处理"}
         end
+    end
+    if session.seat<2 and connected and not session.paused and value and value.winner==nil then
+        local mine=session.seat+1
+        local pause=session.pauseVotes or {}
+        local skip=session.skipVotes or {}
+        if pause[mine] or pause[3-mine] then
+            info={pause[mine] and "等待对方同意暂停" or "对方申请暂停 · 请点对局操作"}
+        elseif skip[3-mine] and not skip[mine] then info={"对方申请跳过技能动画 · 请点对局操作"} end
     end
     local detail=table.concat(info,"  ·  ")
     if M.lastDetail~=detail then M.detail:SetText(FText(detail));M.lastDetail=detail end
@@ -435,7 +471,7 @@ function M.update(session,value,state,g,pc)
 end
 function M.reset()
     M.cue=nil;M.cueText=nil;M.cueIcon=nil
-    M.adminButton=nil;M.muted=false
+    M.matchButton=nil;M.adminButton=nil;M.muted=false
     M.refocus=nil
     M.close()
     M.offline=false

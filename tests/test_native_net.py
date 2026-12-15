@@ -197,7 +197,7 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
         await self.host.configure(dict(capacity=2,alcohol_limit=30,hand_limit=6))
         self.assertEqual(self.host.room['ready'],[False,False])
         with self.assertRaises(ValueError):await self.host.command(dict(type='ready',revision=previous))
-        for change in [dict(capacity=1),dict(capacity=9),dict(alcohol_limit=0),dict(hand_limit=7),dict(hand_limit=True)]:
+        for change in [dict(capacity=1),dict(capacity=9),dict(alcohol_limit=0),dict(hand_limit=11),dict(hand_limit=True)]:
             with self.assertRaises(ValueError):await self.host.configure(change)
         extra=Agent(Path(self.temp.name)/'full')
         self.addAsyncCleanup(extra.leave)
@@ -390,6 +390,39 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
         await self.start_game()
         self.assertEqual(self.host.room["series"]["score"],[0,0])
         self.assertEqual(self.host.room["series"]["game"],1)
+
+    async def test_presets_limits_and_vote_lifecycle(self):
+        await self.connect()
+        for mode,expected in [(1,(3,1,30,20)),(2,(3,0,30,20)),(3,(2,0,15,10)),(0,(0,0,30,20))]:
+            await self.host.configure(dict(mode=mode))
+            self.assertEqual(tuple(self.host.room[k] for k in ("starting_cards","fair","card_time","pick_time")),expected)
+        for change in (dict(play_limit=-1),dict(ban_mask=1<<20),dict(pick_time=12),dict(starting_cards=8,hand_limit=3)):
+            with self.assertRaises(ValueError):await self.host.configure(change)
+        await self.host.configure(dict(hand_limit=10,starting_cards=8,alcohol_limit=50,play_limit=0,card_time=0,wins_needed=4))
+        self.assertEqual(self.host.room["mode"],4)
+        await self.until(lambda:self.guest.room["wins_needed"]==4)
+        await self.start_game()
+        rid=self.host.room["id"]
+        pause=dict(type="control",op="pause",room_id=rid)
+        await self.host.command(pause)
+        await self.guest.command(pause)
+        await self.until(lambda:all(self.guest.room["pause_votes"]))
+        with self.assertRaises(ValueError):await self.host.member_input(0,dict(type="action"))
+        await self.host.command(dict(pause,op="resume"))
+        self.assertFalse(any(self.host.room["pause_votes"]))
+        await self.guest.command(dict(pause,op="surrender"))
+        await self.until(lambda:self.host.room.get("resigned")==1)
+        await self.finish_game(1)
+        self.assertEqual(self.host.room["winner"],0)
+        await self.start_game()
+        self.assertNotIn("resigned",self.host.room)
+        with self.assertRaises(ValueError):await self.host.command(pause)
+
+    def test_rotating_seats_and_one_challenger(self):
+        from pukey_pvp.modes import rotation
+        self.assertEqual(rotation([1,2],[3,4],2,0),[3,2])
+        self.assertEqual(rotation([1,2],[3,4],3,1),[3,4])
+        self.assertEqual(rotation([1,2],[3],3,0),[1,3])
 
     async def test_arena_rotates_after_series_and_requires_new_ready(self):
         await self.connect()

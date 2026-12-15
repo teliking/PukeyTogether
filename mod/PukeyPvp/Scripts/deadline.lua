@@ -54,6 +54,9 @@ function M.step(t,v,now,handSize,random)
     if t.turn~=v.turn then t.turn=v.turn;t.budgets={};t.last=nil end
     local kind,id,duration=decision(v)
     if not kind then M.pause(t);return end
+    if kind=="glass" then duration=t.pick_time or duration
+    elseif kind~="event" then duration=t.card_time or duration end
+    if duration==0 then M.pause(t);return end
     local key=table.concat({kind,v.actor,id},":")
     local left=t.budgets[key] or duration
     if t.last and t.key==key then left=math.max(0,left-(now-t.last)) end

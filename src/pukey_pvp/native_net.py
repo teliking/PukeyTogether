@@ -17,7 +17,9 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-PROTOCOL=10
+from .modes import BASE, changes_for, rotation
+
+PROTOCOL=11
 GAME_HASH="aae6cb98ba6a8cc109ca9708174995a997b34c9e2d7ad2c29d2068f2975ae1b7"
 LIMIT=65536
 
@@ -100,7 +102,7 @@ def public_report(report):
             raise ValueError("无效的回合记录")
         clean={k:pair(row.get(k)) for k in ("start","final","counts")}
         clean.update(turn=number(row.get("turn")),first=number(row.get("first")),
-                     plays=[pair(p) for p in row["plays"][:4]],
+                     plays=[pair(p) for p in row["plays"][:24]],
                      drinks=[list(map(number,x[:2])) for x in row["drinks"]])
         result["rounds"].append(clean)
     return result
@@ -110,7 +112,7 @@ def public_snapshot(value):
     # Only the public table goes to spectators, including a spectating room owner.
     keys=("room_id","sequence","turn","native_phase","phase","actor","winner","settlement",
           "drink_offer","first_player","cup_first","card_uses","passes","reverse","board_revision","rules","normal_pick",
-          "you","opponent","camera","limit","discard","skill_busy","seconds","automatic","picks","last_picker")
+          "you","opponent","camera","limit","discard","skill_busy","seconds","automatic","picks","last_picker","surrender")
     result={k:value[k] for k in keys if k in value}
     if "report" in value:result["report"]=public_report(value["report"])
     result.update(hand=[],coins=0,discard_selected=[],discard_required=0,selecting=False,
@@ -231,6 +233,9 @@ class Agent:
         room.update(owner_id=self.owner_id,member=self.owner_id,owner=True,muted=False)
         room.setdefault("wins_needed",2)
         room.setdefault("arena",0)
+        room.setdefault("mode",0)
+        for key,value in BASE.items():
+            room.setdefault(key,value)
         # Persist the waiting order through moderator transfer. Rejoining
         # spectators go to the back, and players never queue for themselves.
         waiting = [i for i in self.identities if i in online and i not in self.players]
@@ -516,13 +521,7 @@ class Agent:
     async def configure(self,data):
         if not self.server or not self.room or self.room["phase"] not in ("lobby","finished"):
             raise ValueError("仅房主可在开局前设置房间")
-        options={"arena":(0,1),"wins_needed":(1,2),"capacity":range(2,9),"alcohol_limit":(15,19,25,30),"hand_limit":(3,4,5,6)}
-        changes={}
-        for field,allowed in options.items():
-            if field in data:
-                if type(data[field]) is not int or data[field] not in allowed:
-                    raise ValueError("房间设置超出范围")
-                changes[field]=data[field]
+        changes=changes_for(self.room,data)
         if changes.get("capacity",8)<len(self.identities):
             raise ValueError("房间上限不能小于当前人数")
         players=data.get("players")
@@ -553,13 +552,32 @@ class Agent:
             return
         if seat==2:
             raise ValueError("观众不能操作牌桌")
-        if kind=="ready":
+        if kind=="control":
+            if self.room["phase"]!="playing" or data.get("room_id")!=self.room["id"]:
+                raise ValueError("对局已变化")
+            if not all(self.room["connected"]) or self.room.get("resigned") is not None:
+                raise ValueError("对局暂不可操作")
+            op=data.get("op")
+            if op=="surrender":
+                self.room["resigned"]=seat
+                self.room["pause_votes"]=[False,False]
+            elif op in ("pause","skip","resume"):
+                if op=="resume":
+                    self.room["pause_votes"]=[False,False]
+                else:
+                    votes=self.room[op+"_votes"]
+                    votes[seat]=not votes[seat]
+            else:raise ValueError("无效的对局设置")
+            await self.publish()
+        elif kind=="ready":
             if data.get("revision",self.room["revision"])!=self.room["revision"]:
                 raise ValueError("房间设置已更新，请重新准备")
             await self.ready(seat)
         elif kind=="action":
             if self.room["phase"]!="playing" or not all(self.room["connected"]):
                 raise ValueError("对局尚未就绪")
+            if all(self.room["pause_votes"]) or self.room.get("resigned") is not None:
+                raise ValueError("暂停或结算期间不能操作")
             payload=self.validate_action(data.get("action"))
             if payload["room_id"]!=self.room["id"]:raise ValueError("操作属于上一局对战")
             authority=self.players[0]
@@ -583,6 +601,7 @@ class Agent:
             await asyncio.gather(*(self.deliver_snapshot(i,snapshot) for i in self.online()))
         elif kind=="match_finished" and seat==0 and self.room["phase"]=="playing":
             winner=data.get("winner")
+            if self.room.get("resigned") is not None:winner=1-self.room["resigned"]
             if type(winner) is not int or winner not in (-1,0,1):raise ValueError("胜负状态无效")
             if data.get("room_id")!=self.room["id"]:
                 raise ValueError("结算属于上一局对战")
@@ -598,10 +617,9 @@ class Agent:
             final=self.last_snapshot
             if final and final.get("winner")==winner and final.get("room_id")==self.room["id"]:
                 self.room["verdict"]={k:final[k] for k in
-                    ("room_id","winner","turn","phase","you","opponent","report") if k in final}
+                    ("room_id","winner","turn","phase","you","opponent","report","surrender") if k in final}
             if self.room["arena"] and "champion" in series and self.room["queue"] and all(self.room["connected"]):
-                losing_seat=1-winner
-                self.players[losing_seat]=self.room["queue"][0]
+                self.players=rotation(self.players,self.room["queue"],self.room["arena"],winner)
                 self.room["revision"]+=1
                 self.update_roster()
             self.last_snapshot=None
@@ -690,7 +708,9 @@ class Agent:
             series["game"]+=1
         self.room.pop("aborted",None)
         first=(series["opening"]+series["game"]-1)%2
-        self.room.update(first_player=first,chat=[],phase="initializing",initialized=[False,False])
+        self.room.pop("resigned",None)
+        self.room.update(first_player=first,chat=[],phase="initializing",initialized=[False,False],
+                         pause_votes=[False,False],skip_votes=[False,False])
         self.event("start",seat=self.room["seat"],room_id=self.room["id"],first_player=self.room["first_player"])
         await self.publish()
         await asyncio.gather(*(self.send_to(i,{"type":"start","seat":self.seat_of(i),
@@ -810,6 +830,31 @@ class Agent:
         self.last_snapshot=None
         self.room=None;self.write()
 
+    @staticmethod
+    def latest_version():
+        import re
+        from urllib.request import Request,urlopen
+        from . import VERSION
+        request=Request("https://api.github.com/repos/teliking/PukeyTogether/releases?per_page=10",
+                        headers={"User-Agent":"PukeyTogether/"+VERSION})
+        with urlopen(request,timeout=6) as response:
+            entries=json.loads(response.read(1024*1024))
+        for entry in entries:
+            tag=entry.get("tag_name","")
+            if not entry.get("draft") and re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+(?:-preview[.][0-9]+)?",tag):
+                return tag
+        raise ValueError("未找到版本")
+
+    async def check_version(self,request_id):
+        from . import VERSION
+        try:
+            tag=await asyncio.to_thread(self.latest_version)
+            message="当前 v"+VERSION+"  ·  最新 "+tag
+            message+="\n"+("已是最新版本" if tag=="v"+VERSION else "请前往 GitHub Releases 核对并下载")
+        except Exception:
+            message="当前 v"+VERSION+" · 无法检查更新，请稍后再试"
+        self.event("version",request_id=request_id,message=message)
+
     async def command(self,data):
         kind=data.get("type")
         if kind in ("defer_ai","restore_ai"):
@@ -823,6 +868,9 @@ class Agent:
                 self.adapter.defer(data.get("entry"),data.get("address"))
             elif self.adapter:self.adapter.restore()
             self.event("adapter_ready",request_id=data.get("request_id"),paused=kind=="defer_ai")
+        elif kind=="version":
+            if not getattr(self,"version_task",None) or self.version_task.done():
+                self.version_task=asyncio.create_task(self.check_version(data.get("request_id")))
         elif kind=="host":await self.host()
         elif kind=="join":await self.join(data.get("invite"),data.get("password",""))
         elif kind=="leave":await self.leave()
@@ -835,7 +883,7 @@ class Agent:
         elif kind=="configure":
             await self.configure(data)
             self.event("configured",request_id=data.get("request_id"))
-        elif kind in ("ready","initialized","chat","action","snapshot","match_finished"):
+        elif kind in ("ready","initialized","chat","action","snapshot","match_finished","control"):
             if not self.room:raise ValueError("尚未连接房间")
             seat=self.room["seat"]
             if kind=="chat" and self.room.get("muted"):raise ValueError("你已被房主禁言")
