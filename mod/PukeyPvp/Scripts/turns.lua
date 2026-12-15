@@ -142,7 +142,13 @@ function M.onAbility(object)
                 s.seats[2].CurrentSkillItems={}
             end
             local config=contexts.session.config
-            M.duel=duel.new(M.firstPlayer,g.CurrentTurn,M.history,config and config.play_limit)
+            local s=contexts.session
+            local r=s.party
+            if r and r.turn~=g.CurrentTurn then s.party=nil;r=nil end
+            if r then require("party_effects").shuffle(g,s,M) end
+            local opening=r and (r.first+g.CurrentTurn)%2 or M.firstPlayer
+            M.duel=duel.new(opening,g.CurrentTurn,M.history,config and config.play_limit)
+            M.duel.opening=opening
             enterHand(g,M.duel.seat)
         end
     end
@@ -270,6 +276,7 @@ local function enable(logger)
         if name=="GA_MainGameState_DrawCard_C" or name=="GA_MainGameState_ChoiseSkillItem_C" or name=="GA_MainGameState_SelectTrickCard_C" then
             if name=="GA_MainGameState_DrawCard_C" then
                 require("seat_effects").finishDraw(contexts.session,M.active,contexts.session.original)
+                require("match_rules").filter(contexts.session,contexts.session.original)
             end
             if name=="GA_MainGameState_SelectTrickCard_C" then
                 local tag={TagName=FName("Bacchus.SkillEffect.Drink.Skip.Player")}
@@ -281,6 +288,10 @@ local function enable(logger)
                     M.remoteSkipAbility:K2_CancelAbility()
                 end)
                 local g=game()
+                if contexts.session.party then
+                    contexts.session.party.blocked[M.active]=nil
+                    require("party_effects").lockPositions(g,contexts.session)
+                end
                 local nextSeat=duel.finish(M.duel)
                 if nextSeat then
                     enterHand(g,nextSeat)
@@ -289,7 +300,10 @@ local function enable(logger)
                     M.switch(1)
                     M.roundGlasses=contexts.array(g.GlassPlacementHandler.GlassesOnBoard)
                     M.roundTurn=g.CurrentTurn
-                    M.roundFirst=duel.first(M.firstPlayer,g.CurrentTurn,g.bIsReverseGlassSelect)
+                    M.roundFirst=duel.first(M.duel.opening or M.firstPlayer,g.CurrentTurn,g.bIsReverseGlassSelect)
+                    local r=contexts.session.party
+                    if r and r.force[1] and not r.force[2] then M.roundFirst=0 end
+                    if r and r.force[2] and not r.force[1] then M.roundFirst=1 end
                     g.bIsReverseGlassSelect=false
                     local nextName=M.nextPick()==2 and "GA_MainGameState_SelectGlassBartender" or "GA_MainGameState_SelectGlassPlayer"
                     current.NextStateAbilityClass=abilityClass(nextName)

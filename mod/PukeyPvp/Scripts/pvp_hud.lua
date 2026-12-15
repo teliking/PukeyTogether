@@ -324,6 +324,7 @@ function M.update(session,value,state,g,pc)
         if value.special_event then
             local kind=value.special_event.kind
             label=kind=="coin_result" and "掷硬币结果" or active and (kind=="coin" and "该你点击硬币" or "该你选择事件选项") or "另一名玩家正在处理特殊事件…"
+            if kind=="bonus" then label=active and "选择本轮秘牌 · 目标按洗牌后的杯位" or "对方正在选择秘牌…" end
             if value.drink_offer then label=active and "请选择本轮酒组" or "对方正在选择酒组…" end
             if value.phase:find("SuggestChangeRules") then label=active and "请选择本轮规则" or "对方正在选择规则…" end
             if active and value.choice_balance then label=label.." · 金币 "..value.choice_balance end
@@ -365,6 +366,10 @@ function M.update(session,value,state,g,pc)
             info={who.."操作超时，已自动处理"}
         end
     end
+    if connected and not session.paused and value and value.party_info and value.party_info~=""
+        and not value.settlement and not value.automatic and value.winner==nil and (not hints or hints=="") then
+        info={value.party_info}
+    end
     if session.seat<2 and connected and not session.paused and value and value.winner==nil then
         local mine=session.seat+1
         local pause=session.pauseVotes or {}
@@ -373,6 +378,7 @@ function M.update(session,value,state,g,pc)
             info={pause[mine] and "等待对方同意暂停" or "对方申请暂停 · 请点对局操作"}
         elseif skip[3-mine] and not skip[mine] then info={"对方申请跳过技能动画 · 请点对局操作"} end
     end
+    if connected and value and value.forced then label=label.." · 强制干杯" end
     local detail=table.concat(info,"  ·  ")
     if M.lastDetail~=detail then M.detail:SetText(FText(detail));M.lastDetail=detail end
     local placement=value and value.settlement and "score" or value and value.drink_offer and "offer" or "turn"

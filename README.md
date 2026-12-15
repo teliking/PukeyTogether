@@ -2,23 +2,23 @@
 
 **《酒鬼女神的酒诡》非官方多人联机补丁**。在原版游戏里和朋友对战，两人上桌，最多六人观战。支持局域网开房和 Windows、Linux 独立服务器。
 
-[下载预览版](https://github.com/teliking/PukeyTogether/releases/tag/v0.8.0-preview.1) · [更新日志](CHANGELOG.md) · [安装与联机](#快速开始) · [对战规则](#对战规则) · [开服指南](deploy/README.md) · [源码构建](docs/BUILDING.md) · [反馈问题](https://github.com/teliking/PukeyTogether/issues)
+[下载预览版](https://github.com/teliking/PukeyTogether/releases/tag/v0.9.1-preview.1) · [更新日志](CHANGELOG.md) · [安装与联机](#快速开始) · [对战规则](#对战规则) · [开服指南](deploy/README.md) · [源码构建](docs/BUILDING.md) · [反馈问题](https://github.com/teliking/PukeyTogether/issues)
 
 > [!IMPORTANT]
-> 当前版本为 **v0.8.0-preview.1**，联机协议为 **10**。客户端仅适配 Windows x64 上的 Steam 版 **1.0.1**（构建 **27263398**）。旧版协议 9 无法加入新版房间。玩家、观众和服主请一起更新，或一起使用 [v0.7.0-preview.1](https://github.com/teliking/PukeyTogether/releases/tag/v0.7.0-preview.1)。
+> 当前版本为 **v0.9.1-preview.1**，联机协议为 **11**。客户端仅适配 Windows x64 上的 Steam 版 **1.0.1**（构建 **27263398**）。旧版协议 10 无法加入新版房间。玩家、观众和服主请一起更新，或一起使用 [v0.8.0-preview.1](https://github.com/teliking/PukeyTogether/releases/tag/v0.8.0-preview.1)。
 
 ## 下载
 
-**只想和朋友玩，下载 [Windows 客户端](https://github.com/teliking/PukeyTogether/releases/download/v0.8.0-preview.1/PukeyTogether-Client.exe) 即可。** 客户端也能创建临时局域网房间。独立服无需安装 Steam、游戏或 Python。
+**只想和朋友玩，下载 [Windows 客户端](https://github.com/teliking/PukeyTogether/releases/download/v0.9.1-preview.1/PukeyTogether-Client.exe) 即可。** 客户端也能创建临时局域网房间。独立服无需安装 Steam、游戏或 Python。
 
 | 使用场景 | 下载文件 | 包含内容 |
 | --- | --- | --- |
-| 参加对战或观战 | [Client.exe](https://github.com/teliking/PukeyTogether/releases/download/v0.8.0-preview.1/PukeyTogether-Client.exe) | Windows 客户端安装、更新与还原 |
-| 同一台电脑玩游戏和开服 | [Full.exe](https://github.com/teliking/PukeyTogether/releases/download/v0.8.0-preview.1/PukeyTogether-Full.exe) | 客户端和可导出的 Windows 独立服 |
-| 用 Windows 托管 | [Server.exe](https://github.com/teliking/PukeyTogether/releases/download/v0.8.0-preview.1/PukeyTogether-Server.exe) | 独立服务端 |
-| 用 Linux 托管 | [Server-linux-x86_64.tar.gz](https://github.com/teliking/PukeyTogether/releases/download/v0.8.0-preview.1/PukeyTogether-Server-linux-x86_64.tar.gz) | 独立服务端、配置示例和 systemd 服务 |
+| 参加对战或观战 | [Client.exe](https://github.com/teliking/PukeyTogether/releases/download/v0.9.1-preview.1/PukeyTogether-Client.exe) | Windows 客户端安装、更新与还原 |
+| 同一台电脑玩游戏和开服 | [Full.exe](https://github.com/teliking/PukeyTogether/releases/download/v0.9.1-preview.1/PukeyTogether-Full.exe) | 客户端和可导出的 Windows 独立服 |
+| 用 Windows 托管 | [Server.exe](https://github.com/teliking/PukeyTogether/releases/download/v0.9.1-preview.1/PukeyTogether-Server.exe) | 独立服务端 |
+| 用 Linux 托管 | [Server-linux-x86_64.tar.gz](https://github.com/teliking/PukeyTogether/releases/download/v0.9.1-preview.1/PukeyTogether-Server-linux-x86_64.tar.gz) | 独立服务端、配置示例和 systemd 服务 |
 
-Windows 安装包未签名。请从本仓库的 [Releases](https://github.com/teliking/PukeyTogether/releases) 下载，可用 [SHA256SUMS.txt](https://github.com/teliking/PukeyTogether/releases/download/v0.8.0-preview.1/SHA256SUMS.txt) 核对文件。GitHub 自动生成的 Source code 压缩包仅供开发使用。
+Windows 安装包未签名。请从本仓库的 [Releases](https://github.com/teliking/PukeyTogether/releases) 下载，可用 [SHA256SUMS.txt](https://github.com/teliking/PukeyTogether/releases/download/v0.9.1-preview.1/SHA256SUMS.txt) 核对文件。GitHub 自动生成的 Source code 压缩包仅供开发使用。
 
 ## 快速开始
 
@@ -39,11 +39,23 @@ Windows 安装包未签名。请从本仓库的 [Releases](https://github.com/te
 
 ### 3. 选人并开局
 
-- **上桌**　房主在 **房间设置 → 选人** 中指定两人，或从在线成员中随机抽两人。房主也可以旁观。
+- **上桌**　房主在 **房间设置 → 成员与赛制 → 选人** 中指定两人，或从在线成员中随机抽两人。房主也可以旁观。
 - **准备**　两名玩家确认准备后，系统抽签决定首局第一轮谁先选杯。其他成员自动进入观战，也可以中途加入。
 - **对战**　双方各自抽牌、出牌和选杯。已被拿走的酒杯不能再选。观众能看到公开牌桌和结算，看不到手牌与私人探查结果。
 - **聊天**　按 `T` 或点击聊天按钮，消息显示在画面顶部。观众也能参与。
 - **换人**　多人局结算后选择 **返回房间**，房主可重新指定玩家。探索与剧情仍为单人流程。
+
+## 选择玩法
+
+房主打开 **房间设置 → 模式** 即可切换。第一次玩建议先用经典对战，想比拼相同起手牌可以选公平竞技。
+
+| 模式 | 开局与节奏 |
+| --- | --- |
+| 经典对战 | 默认模式，酒量 19，不额外发起手牌，保留原版抽牌流程。 |
+| 公平竞技 | 双方获得相同的 3 张起手牌，过滤部分偏向特定角色的原版规则。后续抽牌仍有随机性。 |
+| 疯狂酒局 | 双方同样的 3 张起手牌，每轮额外抽取事件，并在选酒组前暗选秘牌。详见[秘牌和事件表](docs/PARTY.md)。 |
+| 极速对决 | 酒量 10，相同的 2 张起手牌，每人每轮最多出 1 张，出牌 15 秒，选杯 10 秒。 |
+| 自定义酒局 | 从当前设置开始修改，可组合卡牌池、事件、计时和赛制。 |
 
 ## 对战规则
 
@@ -51,7 +63,7 @@ Windows 安装包未签名。请从本仓库的 [Releases](https://github.com/te
 
 | 阶段 | 操作 |
 | --- | --- |
-| 交替出牌 | 一次使用一张，每人每轮最多两张。完成查验、掷硬币等操作后再交给对方。取消使用不占次数。 |
+| 交替出牌 | 一次使用一张，默认每人每轮最多两张。完成查验、掷硬币等操作后再交给对方。取消使用不占次数。 |
 | 跳过 | 点击原版 **对决** 跳过这次机会。连续两次跳过就开始选杯。对方出牌后你仍能回应。 |
 | 强制结束 | 双杯双饮、错乱之钟、碎杯破局、呕吐之吻会结束使用者本轮的出牌机会。对方仍可以用完剩余次数。 |
 | 轮流选杯 | 双方各选一杯后，再选额外的杯。例如甲方先手且有双杯，顺序为 **甲 → 乙 → 甲**。已选走的杯不能再选。 |
@@ -63,14 +75,15 @@ Windows 安装包未签名。请从本仓库的 [Releases](https://github.com/te
 
 ### 操作时间与断线
 
-- 每次出牌有 **30 秒**，超时跳过。弃牌有 **30 秒**，超时补齐未选数量并确认。
-- 正式选杯与技能选杯每次 **20 秒**。超时只会从可用目标中随机选择，双杯的第二次选择重新计时。
+- 默认每次出牌有 **30 秒**，超时跳过。弃牌有 **30 秒**，超时补齐未选数量并确认。
+- 正式选杯与技能选杯默认每次 **20 秒**。超时只会从可用目标中随机选择，双杯的第二次选择重新计时。
 - 酒组、临时规则、硬币等选择有 **20 秒**。超时优先选择费用较低的选项，硬币停在当时的画面。聊天和打开房主管理不会暂停倒计时。
 - 无法操作的动画、结算和检测到断线时暂停计时。短暂掉线请保持游戏开启，连回原房间后继续操作。甲方游戏进程退出后无法重建原版牌桌。
+- 点击 **对局操作** 可申请暂停、申请跳过技能动画或认输。双方同意才暂停，任一方可恢复。双方同意跳过后，只跳过原版允许跳过的技能片段。认输需再次确认，对方赢得本局。
 
 ### 本地战绩
 
-从 **多人游戏 → 本地战绩** 查看最近 30 局，选中一局后可逐轮查看最近 16 轮的出牌顺序、已公开的饮酒记录和醉酒度变化。观战不计入个人战绩。记录保存在游戏 Win64 目录下的 `ue4ss/Mods/PukeyPvp/bridge/battle-history.json`。
+从 **多人游戏 → 本地战绩** 查看最近 30 局，选中一局后可逐轮查看最近 16 轮的出牌顺序、已亮出的秘牌、事件、已公开的饮酒记录和醉酒度变化。观战不计入个人战绩。记录保存在游戏 Win64 目录下的 `ue4ss/Mods/PukeyPvp/bridge/battle-history.json`。
 
 统计按首轮抽签或轮换指定的选杯顺序分组，展示胜率和局末平均醉酒度，平局计入局数，加时单独保留记录。出牌与未出牌轮分别计算「对方醉酒度增量减去你的增量」，正数表示本轮对方增量更大。这项统计也受酒组和规则影响，不能单独衡量卡牌强度。
 
@@ -79,12 +92,22 @@ Windows 安装包未签名。请从本仓库的 [Releases](https://github.com/te
 | 设置 | 默认值 | 可选范围 |
 | --- | --- | --- |
 | 房间人数（含房主和观众） | 4 | 2～8 |
-| 擂台赛 | 关闭 | 开启后胜者留桌，按候场顺序换人 |
-| 赛制 | 三局两胜 | 三局两胜、一局定胜负 |
-| 酒量上限 | 19 | 15、19、25、30 |
-| 基础手牌上限 | 4 | 3～6 |
+| 擂台赛 | 关闭 | 胜者留桌、败者留桌、全部轮换 |
+| 赛制 | 三局两胜 | 一局定胜负、三局两胜、五局三胜、七局四胜 |
+| 酒量上限 | 19 | 10～50 |
+| 基础手牌上限 | 4 | 1～10 |
+| 起手牌 | 0 | 0～8，不能超过手牌上限 |
+| 每人每轮出牌 | 2 | 1～5 或不限 |
+| 出牌与弃牌 | 30 秒 | 15、30、45、60 秒或不限 |
+| 正式与技能选杯 | 20 秒 | 10、20、30 秒或不限 |
+| 额外事件 | 关闭 | 每 1～5 轮触发一次，可允许双事件 |
+| 秘牌 | 关闭 | 开启或关闭，独立于事件间隔 |
 
-开启 **擂台赛** 后，观众按候场顺序挑战。单局胜负或三局两胜的冠军确定后，胜者留桌，第一名候场者接替败方，败方排到队尾。平局、系列赛未结束或无人候场时不换人。返回房间后由上桌的两人重新准备，房主仍可手动指定人选。
+- **成员与赛制** 可设置擂台赛。决出单局胜者或系列赛冠军后，按候场顺序补位。全部轮换时如果只有一人候场，先替换败者。平局、系列赛未结束或无人候场时不换人。
+- **酒量与手牌 → 卡牌池** 可分别禁用 10 种原版主动牌和 10 种秘牌。原版主动牌全部禁用时不额外发起手牌。
+- **时间与规则 → 疯狂酒局规则** 可单独开启秘牌和事件。出牌或选杯不限时，事件选择仍有 20 秒。
+- **本地预设** 可保存一套设置，再次保存会覆盖旧值。文件在 Win64 下的 `ue4ss/Mods/PukeyPvp/bridge/room-preset.json`，不含房间地址、密码、容量和成员。
+- **多人游戏 → 检查更新** 可手动查询 GitHub Releases 上的版本，安装仍需自行下载。
 
 在开局前或结算后修改设置，双方需重新准备。原版手牌加成和对局中的酒量变化仍然生效。
 

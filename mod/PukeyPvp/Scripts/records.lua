@@ -6,7 +6,7 @@ local drinks={"味美思","龙舌兰","水","生命之水","苦艾酒","蜂蜜�
 function M.new()
     return {cards={0,0},cups={0,0},auto={0,0},rounds={}}
 end
-function M.capture(r,v,plays)
+function M.capture(r,v,plays,party)
     local rows=r.rounds
     local row=rows[#rows]
     if not row or row.turn~=v.turn then
@@ -15,6 +15,17 @@ function M.capture(r,v,plays)
         rows[#rows+1]=row
     end
     row.first=v.cup_first
+    if party and party.turn==v.turn and party.done and not row.bonus then
+        row.bonus={0,0};row.events={}
+        r.bonus=r.bonus or {0,0}
+        for seat,c in ipairs(party.choices) do
+            if c.card>0 then
+                row.bonus[seat]=c.cancelled and -c.card or c.card
+                r.bonus[seat]=r.bonus[seat]+1
+            end
+        end
+        for i=1,8 do if party.events[i] then row.events[#row.events+1]=i end end
+    end
     local n=0
     for _,move in ipairs(plays or v.moves or {}) do
         if move.turn==v.turn and move.card>0 then
@@ -58,8 +69,9 @@ end
 function M.summary(r,seat)
     local a=seat==1 and 2 or 1
     local b=3-a
+    local bonus=r.bonus or {0,0}
     return string.format("%s  ·  出牌 %d/%d  ·  饮酒 %d/%d 杯  ·  超时 %d/%d",
-        seat==2 and "甲/乙" or "你/对方",r.cards[a],r.cards[b],r.cups[a],r.cups[b],r.auto[a],r.auto[b])
+        seat==2 and "甲/乙" or "你/对方",r.cards[a]+bonus[a],r.cards[b]+bonus[b],r.cups[a],r.cups[b],r.auto[a],r.auto[b])
 end
 function M.stats()
     local groups={{0,0,0},{0,0,0}}
@@ -70,7 +82,7 @@ function M.stats()
             local g=groups[game.opening==game.seat and 1 or 2]
             g[1]=g[1]+1;g[2]=g[2]+(game.winner==game.seat and 1 or 0);g[3]=g[3]+game.score[a]
             for _,row in ipairs(game.report.rounds) do
-                local played=false
+                local played=row.bonus and row.bonus[a]~=0 or false
                 for _,p in ipairs(row.plays) do if p[1]==game.seat then played=true end end
                 local d=diffs[played and 1 or 2]
                 d[1]=d[1]+1
@@ -95,10 +107,22 @@ function M.round(row,seat)
         return string.format("%s  %d → %d  ·  %s",label,row.start[i],row.final[i],detail)
     end
     local moves={}
+    local party=require("party")
+    local triggered={}
+    for _,id in ipairs(row.events or {}) do
+        triggered[#triggered+1]=(party.events[id] or ""):match("^%S+")
+    end
+    for i,id in ipairs(row.bonus or {}) do
+        if id~=0 then
+            local who=i==seat+1 and "你" or "对方"
+            moves[#moves+1]=who.." · "..(party.names[math.abs(id)] or "秘牌")..(id<0 and "（被反制）" or "")
+        end
+    end
     for _,p in ipairs(row.plays) do
         moves[#moves+1]=require("duel").describe({actor=p[1],card=p[2]},{seat=seat})
     end
     return string.format("第 %d 轮  ·  %s先选杯\n%s\n%s\n%s",row.turn+1,row.first==seat and "你" or "对方",
-        line(seat+1),line(2-seat),#moves>0 and table.concat(moves,"  ") or "双方未出牌")
+        line(seat+1),line(2-seat),#moves>0 and table.concat(moves,"  ") or "双方未出牌")..
+        (#triggered>0 and "\n"..table.concat(triggered," · ") or "")
 end
 return M

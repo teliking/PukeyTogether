@@ -94,6 +94,8 @@ def public_report(report):
     if not isinstance(report,dict) or not isinstance(report.get("rounds"),list):
         raise ValueError("无效的战报")
     result={k:pair(report.get(k)) for k in ("cards","cups","auto")}
+    if "bonus" in report:
+        result["bonus"]=pair(report["bonus"])
     result["rounds"]=[]
     for row in report["rounds"][-16:]:
         if (not isinstance(row,dict) or not isinstance(row.get("plays"),list)
@@ -104,6 +106,14 @@ def public_report(report):
         clean.update(turn=number(row.get("turn")),first=number(row.get("first")),
                      plays=[pair(p) for p in row["plays"][:24]],
                      drinks=[list(map(number,x[:2])) for x in row["drinks"]])
+        if "bonus" in row:
+            clean["bonus"]=pair(row["bonus"])
+            events=row.get("events")
+            if (not isinstance(events,list) or len(events)>2
+                    or any(not 1<=number(i)<=8 for i in events)
+                    or any(abs(i)>10 for i in clean["bonus"])):
+                raise ValueError("无效的秘牌或事件")
+            clean["events"]=list(events)
         result["rounds"].append(clean)
     return result
 
@@ -112,7 +122,7 @@ def public_snapshot(value):
     # Only the public table goes to spectators, including a spectating room owner.
     keys=("room_id","sequence","turn","native_phase","phase","actor","winner","settlement",
           "drink_offer","first_player","cup_first","card_uses","passes","reverse","board_revision","rules","normal_pick",
-          "you","opponent","camera","limit","discard","skill_busy","seconds","automatic","picks","last_picker","surrender")
+          "you","opponent","camera","limit","discard","skill_busy","seconds","automatic","picks","last_picker","surrender","party_info","forced")
     result={k:value[k] for k in keys if k in value}
     if "report" in value:result["report"]=public_report(value["report"])
     result.update(hand=[],coins=0,discard_selected=[],discard_required=0,selecting=False,
@@ -125,7 +135,7 @@ def public_snapshot(value):
             and m["turn"]>=0 and type(m.get("actor")) is int and m["actor"] in (0,1)
             and type(m.get("card")) is int and m["card"] in range(11)]
     event=value.get("special_event")
-    if isinstance(event,dict) and (value.get("drink_offer") or event.get("proposals") or event.get("kind") in ("coin","coin_result")):
+    if isinstance(event,dict) and event.get("kind")!="bonus" and (value.get("drink_offer") or event.get("proposals") or event.get("kind") in ("coin","coin_result")):
         result["special_event"]=event
     for cup in value.get("glasses",[]):
         visible={key:cup[key] for key in ("cup_id","selected_by","on_board","location","hidden","multiplier") if key in cup}

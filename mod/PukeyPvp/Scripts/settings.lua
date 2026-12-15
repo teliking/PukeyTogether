@@ -82,8 +82,13 @@ function M.show(title,d,options,paged,configure,back,home,contenders,pair)
             field("play_limit","每轮出牌",{1,2,3,4,5,0},unlimited),{"卡牌池",pool}}) end},
         {"时间与规则",function() group({
             field("card_time","出牌秒数",{15,30,45,60,0},unlimited),
-            field("pick_time","选杯秒数",{10,20,30,0},unlimited),toggle("fair","过滤偏向角色的规则")}) end},
+            field("pick_time","选杯秒数",{10,20,30,0},unlimited),toggle("fair","过滤偏向角色的规则"),
+            {"疯狂酒局规则",function()
+                group({toggle("bonus","秘牌"),toggle("double_events","允许双事件"),
+                    field("event_interval","事件间隔",{0,1,2,3,4,5},{"关闭","每轮","每两轮","每三轮","每四轮","每五轮"})})
+            end}}) end},
         {"本地预设",presets},{"返回",home}})
 end
 M.cards={"查验","双杯双饮","冷静","恶魔的祝福","错乱之钟","碎杯破局","兴奋剂","天堂地狱","呕吐之吻","重置一饮"}
+for _,name in ipairs(require("party").names) do M.cards[#M.cards+1]=name end
 return M

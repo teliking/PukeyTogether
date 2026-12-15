@@ -12,6 +12,8 @@ local draw=require("draw")
 local interaction=require("interaction")
 local deadline=require("deadline")
 local records=require("records")
+local party=require("party")
+local effects=require("party_effects")
 local collectBoard
 local log,send
 local handPath="/Game/Bacchus/Art/UI/MainGame/BeforeStart/WB_MainGame_BeforeStart_V2.WB_MainGame_BeforeStart_V2_C"
@@ -52,7 +54,7 @@ local function status(value)
 end
 local function fits(g,item,seat)
     local id=item.SkillItemID
-    if require("match_rules").banned(contexts.session.config,id) then return false end
+    if not party.allowed(contexts.session,seat,id) or require("match_rules").banned(contexts.session.config,id) then return false end
     if id~=2 and id~=5 and id~=6 then return true end
     local count=0
     for _,cup in ipairs(contexts.array(g.GlassPlacementHandler.GlassesOnBoard)) do
@@ -64,6 +66,7 @@ end
 local denied={"无效手牌","不可主动使用","醉酒度不足","本轮规则限制","牌型受限","金币不足","封印","没有合适的目标杯"}
 local function reason(g,item,seat)
     local id=item.SkillItemID
+    if not party.allowed(contexts.session,seat,id) then return "事件限制" end
     if require("match_rules").banned(contexts.session.config,id) then return "房间禁用" end
     if item.bIsSealed then return "封印" end
     if not item.bCanSelect then return "被动" end
@@ -120,7 +123,11 @@ local function applyAction(event)
     assert(event.seat==M.actor,"尚未轮到你操作")
     if M.seen[a.id] then return end
     M.seen[a.id]=true
-    if a.kind=="event" then require("events").apply(a)
+    if a.kind=="event" then
+        if M.specialEvent and M.specialEvent.kind=="bonus" then
+            party.choose(contexts.session.party,a)
+            M.sequence=M.sequence+1
+        else require("events").apply(a) end
     elseif a.kind=="glass" then
         assert(not M.specialEvent and inputActor(g)==event.seat,"选杯阶段已结束")
         local records=collectBoard(g)
@@ -335,13 +342,15 @@ collectBoard=function(g)
         local known=turns.active==2 and glass.bIsKnownToPlayer or turns.active~=2 and glass.bIsKnownToBartender
         local owner=valid(glass.SelectedBy) and turns.ownerOf(glass,g) or -1
         local location=glass:K2_GetActorLocation()
-        local label=known and require("native_text").string(glass.GlassLabel) or ""
+        local fake=known and effects.decoy(contexts.session,glass,2,false)
+        local drink=fake or glass.DrinkData
+        local label=known and not fake and require("native_text").string(glass.GlassLabel) or ""
         local cupId=board.id(glass:GetFullName()..":"..glass:GetAddress())
         M.boardObjects[cupId]=glass
         glasses[i]={cup_id=cupId,on_board=not not onBoard[glass:GetAddress()],
-            drink=known and glass.DrinkData.DrinkID or 0,known=not not known,opened=not not known,
-            alcohol=known and glass.DrinkData.Alcohol or 0,final_alcohol=known and glass.DrinkData.FinalAlcohol or 0,
-            result_alcohol=known and glass.DrinkData.ResultAlcohol or 0,tp=known and glass.DrinkData.TP or 0,
+            drink=known and drink.DrinkID or 0,known=not not known,opened=not not known,
+            alcohol=known and drink.Alcohol or 0,final_alcohol=known and drink.FinalAlcohol or 0,
+            result_alcohol=known and drink.ResultAlcohol or 0,tp=known and drink.TP or 0,
             multiplier=glass.EffectToDrink.Multiplier,
             label=label,selectable=normal and owner<0 and glass.bSelectableByScript or not normal and selection:IsSelectionEnabled() and glass:CanSelect() and selection.RegisteredActors:Contains(glass),selected_by=owner,
             location={X=location.X,Y=location.Y,Z=location.Z},hidden=glass.bHidden}
@@ -360,6 +369,8 @@ local function hostSnapshot(g)
         cards[i]={reason=why,id=item.SkillItemID,sealed=item.bIsSealed,face_down=item.bIsFaceDown,rank=own:GetSkillRank(item.SkillItemID),
             remaining=item.bAutoRemove and item.AutoRemoveRemainTurn or nil,can_use=turns.active==2 and not why}
     end
+    local normal=turns.waitingGlass~=nil or M.phase:find("SelectGlass")~=nil
+    local forced=normal and effects.limitPicks(g,s,inputActor(g)+1,turns.pickCounts)
     local glasses=collectBoard(g)
     local localStatus=turns.active==2 and g.Player.DrinkerStatus or g.Bartender.DrinkerStatus
     local opposite=turns.active==1 and g.Player.DrinkerStatus or g.Bartender.DrinkerStatus
@@ -370,6 +381,22 @@ local function hostSnapshot(g)
     local special=M.result==nil and require("events").capture(turns.active-1,function()
         return choices.open(M.session,s,M.phase,g.CurrentTurn)
     end,M.session.deckAbility) or nil
+    local c=s.config
+    if not turns.overtime and c and (c.event_interval>0 or c.bonus==1) and
+       M.phase=="GA_MainGameState_PlayDrinkToBoard_C" and special and special.kind=="pair" and special.actor>=0 then
+        if not s.party or s.party.turn~=g.CurrentTurn then
+            s.party=party.new(c,g.CurrentTurn,duel.first(M.session.firstPlayer,g.CurrentTurn))
+        end
+        local view=require("events").focus(0)
+        local choice=party.prompt(s.party,1)
+        if choice then
+            view:SetIsEnabled(false);view:SetRenderOpacity(0)
+            special=choice
+        else
+            effects.prepare(g,s,load)
+            view:SetRenderOpacity(1)
+        end
+    end
     if special then actor=special.actor end
     local phase=turns.waitingGlass and "glass" or M.phase
     if M.result~=nil then phase="finished";actor=-1 end
@@ -406,8 +433,9 @@ local function hostSnapshot(g)
         drink_offer=drinks,choice_balance=special and M.session.choice and s.original.CurrentCoins,
         can_cancel=not not (turns.active==2 and canCancel),trick_cost=g:GetTrickUseCoinCost(),
         draw=turns.active==2 and M.phase=="GA_MainGameState_DrawCard_C" and draw.capture() or nil,
-        first_player=M.session.firstPlayer,
-        cup_first=turns.roundTurn==g.CurrentTurn and turns.roundFirst or duel.first(M.session.firstPlayer,g.CurrentTurn,g.bIsReverseGlassSelect),
+        party_info=s.party and s.party.turn==g.CurrentTurn and party.title(s.party) or nil,
+        forced=forced,first_player=M.session.firstPlayer,
+        cup_first=turns.roundTurn==g.CurrentTurn and turns.roundFirst or s.party and s.party.turn==g.CurrentTurn and s.party.first or duel.first(M.session.firstPlayer,g.CurrentTurn,g.bIsReverseGlassSelect),
         moves=turns.history,
         card_uses=d and d.turn==g.CurrentTurn and d.used or nil,
         passes=d and not d.done and d.passes or nil,
@@ -555,7 +583,9 @@ local function guestView(value)
     if selection:IsSelectionEnabled()~=enabled then selection:SetSelectionEnabled(enabled) end
     if not enabled then M.focused=nil end
     M.applying=false
-    require("events").update(value.special_event,pc,M.session.seat)
+    local ev=value.special_event
+    if ev and ev.kind=="bonus" then ev=nil end
+    require("events").update(ev,pc,M.session.seat)
     require("animations").update(value,pc)
     settlement.project(value.settlement,pc,load)
     require("skill_visuals").project(value.skill_visual,pc)
@@ -769,7 +799,7 @@ function M.tick(state)
             end
         end
         M.hostView=projection
-        records.capture(M.session.report,projection,d and d.plays)
+        records.capture(M.session.report,projection,d and d.plays,contexts.session.party)
         projection.last_picker=turns.lastPicker
         projection.picks=turns.pickCounts[1]+turns.pickCounts[2]
         local timer=M.session.timer
@@ -804,7 +834,9 @@ function M.tick(state)
         end
     end
     if M.session and M.session.initialized==true then
-        hud.update(M.session,M.session.seat~=0 and M.snapshot or M.hostView,state,g,pc)
+        local value=M.session.seat~=0 and M.snapshot or M.hostView
+        party.menu(M.session,value,send)
+        hud.update(M.session,value,state,g,pc)
     end
 end
 function M.setup(logger,request)
@@ -833,7 +865,20 @@ function M.setup(logger,request)
     local function privateGlass(context)
         if M.session and M.session.seat==0 then
             local object=context:get()
-            if object:IsA("/Script/Bacchus.BCS_Glass") then turns.maskHostGlass(object) end
+            if object:IsA("/Script/Bacchus.BCS_Glass") then
+                turns.maskHostGlass(object)
+                local d=turns.duel
+                if d and d.pending==1 and object.bIsKnownToPlayer and not M.decoyRendering then
+                    local fake=effects.decoy(contexts.session,object,turns.active,true)
+                    if fake and turns.active==1 then
+                        M.decoyRendering=true
+                        local actual=object.DrinkData
+                        object.DrinkData=fake
+                        pcall(function() object["Update Text"](object) end)
+                        object.DrinkData=actual;M.decoyRendering=false
+                    end
+                end
+            end
         end
     end
     -- The local hand uses native widgets directly. Give those widgets the
@@ -883,6 +928,7 @@ function M.setup(logger,request)
                 local guest=contexts.session.seats[2]
                 require("seat_effects").beforeDrinks(M.session,g.CurrentTurn,contexts.array(guest.CurrentSkillItems))
                 require("rules").prepareSettlement(g,turns.roundGlasses)
+                effects.settle(g,contexts.session,turns.roundGlasses,turns.pickOwners)
                 settlement.begin(g,turns.pickCounts)
                 require("seat_effects").prepareKiss(contexts.session,g.CurrentTurn,turns.duel and turns.duel.plays or turns.history,
                     {g.Player.DrinkerStatus,g.Bartender.DrinkerStatus},turns.pickCounts,{contexts.session.original,guest})
@@ -892,6 +938,7 @@ function M.setup(logger,request)
             end
             if M.phase=="GA_MainGameState_SelectTrickCard_C" then
                 local g=world()
+                if g and contexts.session.party then effects.lockPositions(g,contexts.session) end
                 if g and M.knowledgeRound~=g.CurrentTurn then
                     M.knowledgeRound=g.CurrentTurn
                     for _,glass in ipairs(contexts.array(g.GlassPlacementHandler.GlassesOnBoard)) do
@@ -910,7 +957,7 @@ function M.setup(logger,request)
         end
     end)
     local function applyDrink(context,before)
-        if not M.session or M.session.seat~=0 or not contexts.session or not contexts.session.kiss then return end
+        if not M.session or M.session.seat~=0 or not contexts.session or not (contexts.session.kiss or contexts.session.party) then return end
         local g=world()
         if not g then return end
         local statuses={g.Player.DrinkerStatus,g.Bartender.DrinkerStatus}
@@ -918,6 +965,7 @@ function M.setup(logger,request)
             if status:GetAddress()==context:get():GetAddress() then
                 if before then require("seat_effects").beforeDrink(contexts.session,seat,status);break end
                 local shift=require("seat_effects").afterDrink(contexts.session,seat,statuses)
+                effects.recover(contexts.session,status,seat)
                 if shift then log("Settled alcohol transfer to seat 1: "..shift) end
                 break
             end

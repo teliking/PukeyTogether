@@ -34,6 +34,12 @@ class NativeRoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret",str(result))
         self.assertEqual(result["report"]["rounds"][0]["drinks"],[[120],[]])
         self.assertEqual(result["seconds"],18)
+        row.update(bonus=[-3,5],events=[1,2])
+        report["bonus"]=[1,1]
+        e=dict(kind="bonus",labels=["secret"],id="bonus-3-1",actor=1)
+        view=public_snapshot(dict(report=report,special_event=e,drink_offer=[10]))
+        self.assertEqual(view["report"]["rounds"][0]["bonus"],[-3,5])
+        self.assertNotIn("secret",str(view))
         row["plays"]=[[1,dict(target="secret")]]
         with self.assertRaises(ValueError):public_snapshot(dict(report=report))
 
